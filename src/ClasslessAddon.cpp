@@ -149,7 +149,10 @@ namespace
         // Field 30 is the path a Hero is given when the choice runs out.
         // Fields 31-32 are Rebirth's quest, exploration and battleground XP
         // per rank and its cap, for the Reborn aura's hover text.
-        SendAddon(player, Acore::StringFormat("CFG|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        // Field 33 is RespectLevelRequirements. With it off the server sells
+        // anything at any level, and the addon had no way to know: it refused
+        // the click itself and drew every level tag as out of reach.
+        SendAddon(player, Acore::StringFormat("CFG|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             cfg.talentCostPerRank, cfg.talentFlatCost ? 1 : 0,
             cfg.includeDeathKnight ? 1 : 0, cfg.forgedEnable ? 1 : 0,
             cfg.startingAbilityEssence, uint32(cfg.essenceStartLevel), cfg.abilityEssencePerLevel,
@@ -162,7 +165,8 @@ namespace
             cfg.rebirthKillXpFirst, cfg.rebirthKillXpPerRank, cfg.rebirthKillXpMax,
             cfg.rebirthStatPctPerRank, cfg.rebirthStatPctMax,
             sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL), uint32(cfg.defaultMode),
-            cfg.rebirthOtherXpPerRank, cfg.rebirthOtherXpMax));
+            cfg.rebirthOtherXpPerRank, cfg.rebirthOtherXpMax,
+            cfg.respectLevelReqs ? 1 : 0));
     }
 
     void SendErr(Player* player, std::string const& text)
@@ -174,6 +178,33 @@ namespace
     {
         SendAddon(player, "OK|" + op);
         SendState(player);
+    }
+
+    // The low ranks under the Death Knight lines. Every panel names a line by
+    // its stock rank 1, and below that rank's level a Hero is taught the low
+    // ranks instead, so the addon shows the one they would get:
+    // "LR|line@stocklevel:spell@level,spell@level;..." pieces, then "LRE|".
+    void SendLowRanks(Player* player)
+    {
+        std::string body = "LR|";
+        for (auto const& [firstSpell, e] : sClasslessMgr->Abilities())
+        {
+            if (!e.lowRanks || e.ranks.size() <= e.lowRanks)
+                continue;
+            std::string piece = Acore::StringFormat("{}@{}:", firstSpell, uint32(e.rankLevels[e.lowRanks]));
+            for (uint8 i = 0; i < e.lowRanks; ++i)
+                piece += Acore::StringFormat("{}{}@{}", i ? "," : "", e.ranks[i], uint32(e.rankLevels[i]));
+            piece += ";";
+            if (body.size() + piece.size() > MAX_BODY)
+            {
+                SendAddon(player, body);
+                body = "LR|";
+            }
+            body += piece;
+        }
+        if (body.size() > 3)
+            SendAddon(player, body);
+        SendAddon(player, "LRE|");
     }
 
     // ---- browse: abilities of one class, paged ----
@@ -862,6 +893,9 @@ namespace
         {
             SendState(player);
             SendSpellCorrections(player);
+            // fixed for the life of the server, so once per addon load
+            if (cmd == "HELLO")
+                SendLowRanks(player);
             // Runes are pushed only when they CHANGE, which
             // is right for the traffic and wrong for the first draw: the first
             // push goes out on the first update tick after entering the world,

@@ -144,8 +144,14 @@ with your build on the right. Lock or reroll anything you own from the same wind
 - **No class tools.** Totem spells need no totem. Reagents are still needed. Runeforging still
   needs a runeforge.
 - **Class passives come with their abilities.** Death Knight spells crit for double, Deep Freeze
-  damages stun-immune targets, Flame Shock and Immolate can crit over time, and Chaos Bolt goes
-  through absorbs.
+  damages stun-immune targets, Flame Shock and Immolate can crit over time, Chaos Bolt goes
+  through absorbs, and Victory Rush can be used after a kill worth experience or honor.
+- **Death Knight abilities from level 10.** Plague Strike, Blood Strike, Icy Touch, Death Coil,
+  Death Strike, Obliterate, Blood Boil, Death and Decay and Horn of Winter, and the elemental
+  strikes made from them, have nine ranks at levels 10 to 50 with numbers for their level. The
+  Death Knight's own ranks follow from 55 as Rank 10 and up, and the action bar moves with them.
+  The other Death Knight abilities keep their order, spread over levels 10 to 80. Acherus
+  Deathcharger stays at 55 with the other class mounts.
 - **Everything works together.** Any relic equips, shields work, Overpower, Revenge, Riposte and
   Counterattack all fire, feral attack power works in Cat and Bear form, and pets inherit your
   hit and expertise. Overpower opens for 5 seconds when your target dodges and uses no combo
@@ -228,15 +234,19 @@ These are never rolled or bought. Every Hero receives them at these levels:
 
 | Level | Riding                | Runeforging                                                   |
 | ----- | --------------------- | ------------------------------------------------------------- |
+| 10    |                       | Runeforging, Rune of Razorice, Rune of Cinderglacier          |
+| 16    |                       | Rune of Spellshattering, Rune of Spellbreaking                |
 | 20    | Apprentice Riding     |                                                               |
+| 24    |                       | Rune of Lichbane                                              |
+| 32    |                       | Rune of Swordshattering, Rune of Swordbreaking                |
 | 40    | Journeyman Riding     |                                                               |
-| 55    |                       | Runeforging, Rune of Razorice, Rune of Cinderglacier          |
-| 57    |                       | Rune of Spellshattering, Rune of Spellbreaking                |
-| 60    | Expert Riding         | Rune of Lichbane                                              |
-| 63    |                       | Rune of Swordshattering, Rune of Swordbreaking                |
+| 52    |                       | Rune of the Fallen Crusader                                   |
+| 58    |                       | Rune of the Stoneskin Gargoyle, Rune of the Nerubian Carapace |
+| 60    | Expert Riding         |                                                               |
 | 68    | Cold Weather Flying   |                                                               |
-| 70    | Artisan Riding        | Rune of the Fallen Crusader                                   |
-| 72    |                       | Rune of the Stoneskin Gargoyle, Rune of the Nerubian Carapace |
+| 70    | Artisan Riding        |                                                               |
+
+A rune takes a weapon of any level.
 
 Vendor, drop, reputation and quest mounts and companion pets work as normal. The five class mounts
 (**Warhorse**, **Charger**, **Felsteed**, **Dreadsteed**, **Acherus Deathcharger**) are abilities,

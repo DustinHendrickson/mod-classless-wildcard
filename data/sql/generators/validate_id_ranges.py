@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SQL_DIRS = [os.path.join(HERE, os.pardir, d) for d in ("db-world", "db-characters")]
 
 DELETE = re.compile(r"DELETE\s+FROM\s+`?(\w+)`?\s+WHERE\s+`?(\w+)`?\s*"
-                    r"(?:BETWEEN\s+(\d+)\s+AND\s+(\d+)|IN\s*\(([^)]*)\)|=\s*(\d+))\s*;", re.I)
+                    r"(?:BETWEEN\s+(-?\d+)\s+AND\s+(-?\d+)|IN\s*\(([^)]*)\)|=\s*(-?\d+))\s*;", re.I)
 INSERT = re.compile(r"(?:INSERT|REPLACE)\s+(?:IGNORE\s+)?INTO\s+`?(\w+)`?\s*\(([^)]*)\)\s*VALUES", re.I)
 # cw_world_vendor_lists.sql clones a row through a temporary table:
 #   CREATE TEMPORARY TABLE `cw_vlist` AS SELECT * FROM `creature_template` ...

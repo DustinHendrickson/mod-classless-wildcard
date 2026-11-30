@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from lib import (blp, charcreate, clientfs, dbc, dkfaces, elemental, exepatch, framexml,  # noqa: E402
-                 forged, gluestrings, armpatch, macapp, mpq, outfit)
+                 forged, gluestrings, armpatch, lowranks, macapp, mpq, outfit)
 
 MANIFEST_NAME = "ClasslessWildcard-install.json"
 ADDON_NAME = "ClasslessWildcard"
@@ -246,11 +246,17 @@ def prompt_for_client():
 SHELL_CLASS = 2
 
 
-def build_data_patch(files, name, report, theme=False, keep_totems=False):
+def build_data_patch(files, name, report, theme=False, keep_totems=False, looks=True):
     """Assemble the base patch archive contents from the client's own DBCs.
 
     theme=True (with --creation-text) also gives the Hero the armored starting
     outfit via CharStartOutfit.dbc.
+
+    looks=False leaves CharSections.dbc as the client has it: the program the
+    player runs cannot be given the eye glow and Face arrow fixes those edits
+    rely on (see binary_takes_looks). CharSections is in the payload only when
+    it was edited, which is how the caller knows whether to give the program
+    the eye glow fix.
     """
     payload = {}
 
@@ -294,27 +300,41 @@ def build_data_patch(files, name, report, theme=False, keep_totems=False):
     # Blizzard's is stored in the repository), and the glowing faces borrow
     # Blizzard's glowing art (Wow.exe keeps those borrowed rows out of the
     # Face arrow). If painting fails, every face borrows instead.
+    #
+    # All of that leans on the program: the copies need the Face arrow fix and
+    # the opened rows need the eye glow fix. A client whose program cannot take
+    # them, or whose own table already uses the flag the eye glow fix reads
+    # (dbc.faces_are_stock), keeps its table: no Death Knight looks for every
+    # class, but no white eyes or faces either.
     raw, source = files.find(CHARSECTIONS)
-    try:
-        face_textures, painted = dkfaces.generate(files, raw)
-    except (ImportError, dkfaces.FaceError, dbc.DbcError, FileNotFoundError,
-            ValueError) as error:
-        face_textures, painted = {}, []
-        report.append("  CharSections.dbc Death Knight-tone faces not painted (%s); "
-                      "normal faces borrow the drawn ones" % error)
-    filled, borrowed = dbc.fill_death_knight_skin_faces(raw, normal_faces=not painted)
-    added = retextured = 0
-    if painted:
-        filled, added, retextured = dbc.add_generated_faces(filled, painted)
-        payload.update(face_textures)
-    patched, opened_looks = dbc.open_death_knight_appearance(filled)
-    payload[CHARSECTIONS] = patched
-    report.append("  CharSections.dbc %d Death Knight skin, face and hair rows "
-                  "offered to every class (from %s)"
-                  % (len(opened_looks) - len(borrowed), os.path.basename(source)))
-    report.append("  CharSections.dbc %d normal faces painted in the Death Knight "
-                  "tones (%d textures), %d glowing faces borrow the drawn ones"
-                  % (added + retextured, len(face_textures), len(borrowed)))
+    if not looks:
+        report.append("  CharSections.dbc left as the client has it: the game program cannot "
+                      "be given the eye and face fixes the Death Knight looks need")
+    elif not dbc.faces_are_stock(raw):
+        report.append("  CharSections.dbc left as the client has it: its faces are not "
+                      "Blizzard's (%s), so the Death Knight looks would show wrongly"
+                      % os.path.basename(source))
+    else:
+        try:
+            face_textures, painted = dkfaces.generate(files, raw)
+        except (ImportError, dkfaces.FaceError, dbc.DbcError, FileNotFoundError,
+                ValueError) as error:
+            face_textures, painted = {}, []
+            report.append("  CharSections.dbc Death Knight-tone faces not painted (%s); "
+                          "normal faces borrow the drawn ones" % error)
+        filled, borrowed = dbc.fill_death_knight_skin_faces(raw, normal_faces=not painted)
+        added = retextured = 0
+        if painted:
+            filled, added, retextured = dbc.add_generated_faces(filled, painted)
+            payload.update(face_textures)
+        patched, opened_looks = dbc.open_death_knight_appearance(filled)
+        payload[CHARSECTIONS] = patched
+        report.append("  CharSections.dbc %d Death Knight skin, face and hair rows "
+                      "offered to every class (from %s)"
+                      % (len(opened_looks) - len(borrowed), os.path.basename(source)))
+        report.append("  CharSections.dbc %d normal faces painted in the Death Knight "
+                      "tones (%d textures), %d glowing faces borrow the drawn ones"
+                      % (added + retextured, len(face_textures), len(borrowed)))
 
     # The client decides spellbook tabs from its OWN copy of this table, so
     # the server opening every class skill line to every class was invisible
@@ -848,6 +868,22 @@ def patch_nro(args, nro_file, plan, report):
                     "No game files were written. Close the game and run this again." % error)
 
 
+def binary_takes_looks(args, exe, nro_file, switch, use_app, app, mac):
+    """Will the program the player runs have the eye glow and Face arrow fixes
+    the Death Knight looks in CharSections.dbc rely on?
+
+    The Mac and Switch patches carry both and are applied whole, before any
+    game file is written, or the install stops. Wow.exe takes them when their
+    bytes are found, which a repack's own program (Project Reforged's St0ny
+    build) does not have."""
+    if nro_file:
+        return bool(switch) or armpatch.inspect(nro_file)[0] == armpatch.PATCHED
+    if use_app:
+        return bool(mac) or bool(app and macapp.is_wowdecomp(app)
+                                 and macapp.inspect(app)[0] == armpatch.PATCHED)
+    return bool(exe) and exepatch.looks_supported(exe, will_patch=args.exe)
+
+
 def patch_app(args, app, plan, report):
     """Patch and sign the app. Runs before any game file is written, so a
     failure leaves the client as it was."""
@@ -969,9 +1005,11 @@ def do_install(args, wow_dir):
         return {"patch-%s.MPQ" % suffix, "patch-%s-%s.MPQ" % (locale, suffix)}
 
     # base patch: built once, from the highest-priority locale's chain
+    looks = binary_takes_looks(args, exe, nro_file, switch, use_app, app, mac)
     with clientfs.ClientFiles(data_dir, locales[0],
                               exclude=own_archives(locales[0])) as files:
-        dbc_payload = build_data_patch(files, args.name, report, theme=args.glue, keep_totems=args.exe)
+        dbc_payload = build_data_patch(files, args.name, report, theme=args.glue,
+                                       keep_totems=args.exe, looks=looks)
         # Elemental ability variants: the server's generated spell rows have
         # to exist in the client's own Spell.dbc too, or the game has no name,
         # icon or tooltip for them. Appended to the player's tables, with one
@@ -1003,6 +1041,18 @@ def do_install(args, wow_dir):
                     report.append("  forged spells       skipped (%s)" % error)
             else:
                 report.append("  forged spells       skipped (no forged_manifest.json shipped)")
+
+        # The Death Knight abilities' low ranks. After the elemental pass, since
+        # the low ranks of an elemental strike are clones of its appended rank
+        # 1 (without it they are skipped and say so), and before the floors.
+        manifest_file = lowranks.manifest_path()
+        if os.path.exists(manifest_file):
+            try:
+                lowranks.apply(files, dbc_payload, lowranks.load_manifest(manifest_file), report)
+            except (lowranks.LowRanksError, dbc.DbcError, FileNotFoundError) as error:
+                report.append("  low ranks           skipped (%s)" % error)
+        else:
+            report.append("  low ranks           skipped (no low_ranks_manifest.json shipped)")
 
         # Last, and inside this block on purpose: it needs `files` for the
         # client's Talent.dbc, and it must see the appended rows.
@@ -1057,14 +1107,20 @@ def do_install(args, wow_dir):
                           % (state, label or "sha256 " + digest[:16]))
         else:
             try:
-                report.append("  Wow.exe          %s" % exepatch.apply(exe))
+                # the eye glow fix goes with the face rows it reads, and only then
+                report.append("  Wow.exe          %s"
+                              % exepatch.apply(exe, looks=CHARSECTIONS in dbc_payload))
                 exe_patched = True
             except PermissionError:
                 exe_locked = True
                 report.append("  Wow.exe          COULD NOT WRITE: close the "
                               "game and re-run")
-            except (OSError, RuntimeError) as error:
+            except OSError as error:
                 exe_locked = True
+                report.append("  Wow.exe          NOT PATCHED: %s" % error)
+            except RuntimeError as error:
+                # not a program this patch knows: nothing was open, so the
+                # "close the game and run this again" ending would mislead
                 report.append("  Wow.exe          NOT PATCHED: %s" % error)
 
     addon_rel = None

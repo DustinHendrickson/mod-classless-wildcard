@@ -35,7 +35,7 @@
 --   Script named 'spell_pal_judgement_of_wisdom_mana' is not assigned in the database.
 --   Script named 'spell_pet_hit_expertise_scalling' is not assigned in the database.
 --
--- and one more for each script taken over below, eleven in all. They are red,
+-- and one more for each script taken over below. They are red,
 -- because it is LOG_ERROR("sql.sql"), and harmless. Seeing them is how you know
 -- this file applied.
 --
@@ -57,6 +57,12 @@ DELETE FROM `spell_script_names` WHERE `spell_id` IN (61013, 61017) AND `ScriptN
 -- rank below it, which is how one row covers a five-rank talent.
 DELETE FROM `spell_script_names` WHERE `spell_id` = -49182 AND `ScriptName` = 'spell_dk_blade_barrier';
 DELETE FROM `spell_script_names` WHERE `spell_id` IN (-49208, -49467, -54639) AND `ScriptName` = 'spell_dk_death_rune';
+
+-- Sudden Doom fires the highest Death Coil rank the caster knows, walking the
+-- stock chain. Below 55 a Hero holds Death Coil's low ranks
+-- (cw_spells_low_ranks.sql), a chain of their own, and the core found nothing
+-- to fire. The module's version walks the library line, low ranks included.
+DELETE FROM `spell_script_names` WHERE `spell_id` = -49018 AND `ScriptName` = 'spell_dk_sudden_doom';
 
 -- Item and set procs that pick a reward by class with getClass(), so a Hero
 -- always took the Paladin's: Eye of Gruul and Soul Preserver cheapened Paladin
@@ -87,9 +93,13 @@ DELETE FROM `spell_script_names` WHERE `ScriptName` IN
      'spell_cw_flask_of_the_north', 'spell_cw_t3_6p_bonus',
      'spell_cw_deathbringers_will', 'spell_cw_aura_of_madness',
      'spell_cw_warrior_stance', 'spell_cw_dk_advantage_t10_4p',
-     'spell_cw_swear_vendetta');
+     'spell_cw_swear_vendetta', 'spell_cw_improved_barkskin',
+     'spell_cw_dk_sudden_doom');
 INSERT INTO `spell_script_names` (`spell_id`, `ScriptName`) VALUES
 (36779, 'spell_cw_swear_vendetta'),
+-- Improved Barkskin's armor counts cloth and leather only; the core has no
+-- script on 66530, so this one is added rather than taken over
+(66530, 'spell_cw_improved_barkskin'),
 (37705, 'spell_cw_healing_trance'),
 (60510, 'spell_cw_healing_trance'),
 (37877, 'spell_cw_blessing_of_faith'),
@@ -107,6 +117,7 @@ INSERT INTO `spell_script_names` (`spell_id`, `ScriptName`) VALUES
 (20186, 'spell_cw_judgement_of_wisdom'),
 (61013, 'spell_cw_pet_hit_expertise_scaling'),
 (61017, 'spell_cw_pet_hit_expertise_scaling'),
+(-49018, 'spell_cw_dk_sudden_doom'),
 (-49182, 'spell_cw_dk_blade_barrier'),
 (-49208, 'spell_cw_dk_death_rune'),
 (-49467, 'spell_cw_dk_death_rune'),

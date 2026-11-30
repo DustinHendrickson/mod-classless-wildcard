@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from lib import (blp, charcreate, clientfs, dbc, dkfaces, elemental, exepatch,  # noqa: E402
-                 gluestrings, armpatch, mpq, outfit)
+                 gluestrings, armpatch, lowranks, mpq, outfit)
 
 CHRCLASSES = "DBFilesClient\\ChrClasses.dbc"
 CHARBASEINFO = "DBFilesClient\\CharBaseInfo.dbc"
@@ -62,6 +62,99 @@ def dbc_strings(data):
     record_count, _fields, record_size, string_size = dbc.parse_header(data)
     start = 20 + record_count * record_size
     return data[start:start + string_size]
+
+
+def check_repack_exe(exe):
+    """A repack's own Wow.exe (Project Reforged's St0ny build): the signature
+    check bypassed its own way and the Face arrow region different, everything
+    else at the stock offsets. Built from a stock copy of this client's exe, in
+    a temp folder; the client is never written to."""
+    print("\n== a repack's Wow.exe")
+    with tempfile.TemporaryDirectory() as tmp:
+        stock = os.path.join(tmp, "Wow.exe")
+        with open(exe, "rb") as handle:
+            data = handle.read()
+        with open(stock, "wb") as handle:
+            handle.write(data)
+        exepatch.restore(stock)          # no backup beside it: reverts in place
+        with open(stock, "rb") as handle:
+            data = bytearray(handle.read())
+        check("a stock copy of this exe could be made",
+              exepatch.inspect(stock)[0] == exepatch.UNPATCHED)
+
+        # neither the signature patterns nor their patched form survive, and
+        # one Face arrow part differs
+        for search, _replace, core in exepatch._PATCHES:
+            if core:
+                at = data.find(exepatch._bytes(search))
+                if at >= 0:
+                    data[at] ^= 0xFF
+        face_offset = exepatch.FACE_ARROW[3][0]
+        data[face_offset] ^= 0xFF
+        repack = bytes(data)
+        path = os.path.join(tmp, "Repack.exe")
+        with open(path, "wb") as handle:
+            handle.write(repack)
+
+        check("the repack exe cannot take the looks' face fixes",
+              not exepatch.looks_supported(path, will_patch=True))
+        try:
+            summary = exepatch.apply(path, looks=False)
+        except RuntimeError as error:
+            summary = None
+            check("a repack exe still takes the Hero changes", False, str(error))
+        if summary is not None:
+            with open(path, "rb") as handle:
+                patched = handle.read()
+            groups = {name: exepatch._group_state(patched, group) for name, group in
+                      (("class gates", exepatch.CLASS_GATES), ("totem tool", exepatch.TOTEM_TOOL),
+                       ("Hero color", exepatch.HERO_COLOR))}
+            check("a repack exe still takes the Hero changes",
+                  all(st == "done" for st in groups.values())
+                  and patched.count(exepatch._bytes(exepatch.RUNE_REPLACE)) == 1,
+                  "%s; %s" % (groups, summary))
+            check("but not the eye glow, and its own signature check is kept",
+                  patched.count(exepatch._bytes(exepatch.GLOW_SEARCH)) == 1
+                  and all(patched.count(exepatch._bytes(replace)) == 0
+                          for _s, replace, core in exepatch._PATCHES if core))
+            allowed = set()
+            for pattern in (exepatch.RUNE_SEARCH,):
+                at = repack.find(exepatch._bytes(pattern))
+                allowed.update(range(at, at + len(exepatch._bytes(pattern))))
+            for group in (exepatch.TOTEM_TOOL, exepatch.CLASS_GATES, exepatch.HERO_COLOR):
+                for offset, search, _replace in group:
+                    allowed.update(range(offset, offset + len(exepatch._bytes(search))))
+            stray = [i for i in range(len(repack)) if repack[i] != patched[i] and i not in allowed]
+            check("only the Hero change sites changed on it", len(patched) == len(repack) and not stray,
+                  "%d byte(s) outside a known site" % len(stray))
+            check("a second run leaves it alone", "left alone" in exepatch.apply(path, looks=False))
+
+        # the eye glow, put on by hand or by an older install, comes back off
+        glow_old = exepatch._bytes(exepatch.GLOW_SEARCH)
+        glowed = bytearray(repack)
+        at = glowed.find(glow_old)
+        glowed[at:at + len(glow_old)] = exepatch._bytes(exepatch.GLOW_REPLACE)
+        with open(path, "wb") as handle:
+            handle.write(bytes(glowed))
+        exepatch.apply(path, looks=False)
+        with open(path, "rb") as handle:
+            unglowed = handle.read()
+        check("an eye glow fix with no face edits beside it is taken out",
+              unglowed.count(glow_old) == 1)
+
+        # a program none of it fits is refused untouched
+        alien = os.path.join(tmp, "Other.exe")
+        with open(alien, "wb") as handle:
+            handle.write(bytes(len(repack)))
+        try:
+            exepatch.apply(alien, looks=False)
+            refused = False
+        except RuntimeError:
+            refused = True
+        with open(alien, "rb") as handle:
+            untouched = handle.read() == bytes(len(repack))
+        check("a program none of the patch fits is refused and left as it was",
+              refused and untouched and not os.path.exists(exepatch.backup_path(alien)))
 
 
 def check_arm64_patch(builds):
@@ -292,6 +385,24 @@ def main(argv):
             raw, source = files.find(CHARSECTIONS)
             looks, opened_looks = dbc.open_death_knight_appearance(raw)
             check("CharSections resolved", bool(raw), os.path.basename(source))
+            # The Death Knight looks lean on the eye glow fix reading 0x14 on
+            # the face row. Blizzard's faces never carry 0x10; a repack's can
+            # (Project Reforged's read 0x11), and that table must be refused.
+            check("this client's faces leave 0x10 free, so the looks may be edited",
+                  dbc.faces_are_stock(raw))
+            doctored = bytearray(raw)
+            cs_n, _cs_f, cs_rs, _cs_s = dbc.parse_header(raw)
+            face_row = next(i for i in range(cs_n)
+                            if struct.unpack_from("<I", raw, 20 + i * cs_rs + 12)[0] == dbc.CHARSECTION_FACE)
+            flags_at = 20 + face_row * cs_rs + dbc.CHARSECTIONS_FLAGS_FIELD * 4
+            struct.pack_into("<I", doctored, flags_at,
+                             struct.unpack_from("<I", raw, flags_at)[0] | dbc.CHARSECTION_DEATH_KNIGHT_TOO)
+            check("a table whose faces already carry 0x10 is refused",
+                  not dbc.faces_are_stock(bytes(doctored)))
+            import install as installer
+            unlooked = installer.build_data_patch(files, "Hero", [], theme=True, looks=False)
+            check("a program without the face fixes leaves CharSections out of the patch",
+                  CHARSECTIONS not in unlooked and CHARSECTIONS in installer_payload_names(files))
             cs_count, cs_fields, cs_size, _cs = dbc.parse_header(raw)
             before = [struct.unpack_from("<10I", raw, 20 + i * cs_size)
                       for i in range(cs_count)]
@@ -992,6 +1103,34 @@ def main(argv):
                     check("elemental: no icons without Pillow, base icons kept", not icons)
                 for note in notes:
                     print("       %s" % note.strip())
+
+                # --- Death Knight low ranks, on top of those rows --------------
+                # The low ranks of an elemental strike are clones of its rank 1,
+                # so they need the elemental rows in the same payload.
+                low_file = lowranks.manifest_path()
+                if os.path.exists(low_file):
+                    low = lowranks.load_manifest(low_file)
+                    before, _f, rec, _s = dbc.parse_header(payload[SPELL])
+                    sla_before, _f, _r, _s = dbc.parse_header(payload[SKILLLINEABILITY])
+                    lowranks.apply(files, payload, low, notes)
+                    after, _f, _r, _s = dbc.parse_header(payload[SPELL])
+                    check("low ranks: every rank lands in this client's Spell.dbc",
+                          after == before + len(low["spells"]), "%d -> %d rows" % (before, after))
+                    strings = dbc_strings(payload[SPELL])
+                    ranks = {}
+                    for i in range(after):
+                        row = struct.unpack_from("<234I", payload[SPELL], 20 + i * rec)
+                        ranks[row[0]] = (dbc.read_string(strings, row[153]), row[38])
+                    check("low ranks: the stock ranks read Rank 10 and up",
+                          all(ranks.get(r["id"], ("",))[0] == r["rank_text"] for r in low["retitles"]),
+                          "Icy Touch reads %r" % ranks.get(45477, ("?",))[0])
+                    check("low ranks: the rune spells take a weapon of any level",
+                          all(ranks.get(e["id"], ("", 0))[1] == 1 for e in low["level_edits"]))
+                    sla_after, _f, _r, _s = dbc.parse_header(payload[SKILLLINEABILITY])
+                    check("low ranks: one spellbook row per rank",
+                          sla_after == sla_before + len(low["spells"]), "%d -> %d" % (sla_before, sla_after))
+                else:
+                    print("  [skip] low ranks: no low_ranks_manifest.json shipped")
             else:
                 print("  [skip] elemental: no elemental_manifest.json shipped")
 
@@ -1294,6 +1433,9 @@ def main(argv):
                     expected, label = original, "the exe apply started from"
                 check("restore gives back %s" % label,
                       expected is not None and restored == expected)
+
+    if exe:
+        check_repack_exe(exe)
 
     check_arm64_patch(arm64_builds)
 

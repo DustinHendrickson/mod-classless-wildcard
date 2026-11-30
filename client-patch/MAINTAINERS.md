@@ -188,6 +188,16 @@ so the exe patch widens that test to `0x14` (see the `Wow.exe` section). No
 stock face row carries `0x10`, so the same 1791 faces glow as before, now for
 every class. The selftest checks both halves.
 
+That is only true of Blizzard's table. Hair, facial hair, skin and underwear
+rows carry `0x10` on stock too; faces never do. A repack's table can differ:
+Project Reforged's ordinary faces read `0x11`, and with the wider test every
+face glowed. `dbc.faces_are_stock()` checks for it, and the installer leaves
+CharSections.dbc as the client has it when a face row already carries `0x10`,
+or when the program cannot be given the eye glow and Face arrow fixes
+(`install.binary_takes_looks`; a repack's own Wow.exe has neither). The eye
+glow fix then stays out of Wow.exe, and an earlier install's comes back out.
+Such a client has no Death Knight looks for every class, and no white eyes.
+
 ### `Spell.dbc` — the class tool requirement
 
 234 `uint32` per record. Four columns are cleared, and only for spells that
@@ -370,6 +380,16 @@ rather than corrupted. It writes `Wow.exe.classless-bak` first, is idempotent
 or, failing that, by reversing the unique patched patterns in place. A seventh
 Reforged pattern (`00 A1 26` → `00 16 4E`) is absent from stock 12340 and is
 applied only if present.
+
+A repack's own program (Project Reforged's St0ny build) already loads custom
+files through a bypass of its own, so the six patterns are absent there. The
+signature set is then left alone, the seventh pattern too (three bytes are not
+enough to trust on a build the set does not fit), and every other change still
+goes in where its own bytes are found: the rune pattern by its unique match,
+and the totem tool, class checks and Hero color at their fixed offsets with
+their exact stock bytes. A program none of it fits is refused untouched, and
+the installer no longer reports that as "the game was open". `check_repack_exe`
+in the selftest builds such a program from a stock copy and checks all of it.
 
 Verified on a real 12340 exe: 6 sites, 12 bytes changed, `apply → inspect →
 restore` round-trips byte-identical, **and confirmed at the login/character
@@ -721,6 +741,20 @@ synthetic BLP.
 
 ```bash
 python3 test_elemental.py --dbc "B:/New folder/dbc"
+```
+
+`test_low_ranks.py` does the same for the Death Knight abilities' low ranks
+(`low_ranks_manifest.json`, from `data/sql/generators/gen_low_ranks.py`): nine
+ranks from 10 to 50 under each line and each elemental copy of its strikes,
+numbers rising with level and staying below the stock rank 1, nothing changed
+but the level-tied values, each spellbook row giving way to the next and the
+last to the stock rank 1, the stock ranks renumbered Rank 10 and up, and the
+rune spells at BaseLevel 1. `lib/lowranks.py` is the install step; it runs after
+the elemental pass, because the low ranks of an elemental strike are clones of
+its appended rank 1.
+
+```bash
+python3 test_low_ranks.py --dbc "B:/New folder/dbc"
 ```
 
 `preview_elemental_icons.py` renders every shipped base icon in every element

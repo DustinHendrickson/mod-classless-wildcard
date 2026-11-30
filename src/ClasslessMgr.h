@@ -507,6 +507,19 @@ private:
     // module-owned spells with no trainer, so they bypass TrainerTaughtOnly
     // and inherit their base's levels, class mask and spellbook tab.
     void LoadVariants();
+    // Low ranks below the Death Knight abilities whose numbers are tied to
+    // level, from cw_ability_low_ranks (gen_low_ranks.py): a chain of their
+    // own, put in front of the line's stock ranks so a Hero learns them from
+    // level 10 and is moved onto the stock ranks when those are reached.
+    void LoadLowRanks();
+    // The other Death Knight abilities, which have no numbers to scale, keep
+    // their order but are spread from the Death Knight's levels (heroic start
+    // level to the cap) over the low ranks' (their first level to the cap).
+    void SpreadDeathKnightLevels();
+    // The rune spells on the Runeforging line ask for a weapon of level 40 or
+    // more (BaseLevel, Spell::CheckItems); a Hero can have Runeforging long
+    // before that. The client patch lowers the same column.
+    void OpenRuneforging();
     void LoadForgedSpells();
     // Which ability lines each talent's spells head or teach (Pyroblast,
     // Mortal Strike, Mangle); taking the talent grants those lines.
@@ -563,6 +576,9 @@ private:
     // Hold exactly the class passives the Hero's abilities and talents rely
     // on: learn the ones something owned needs, drop the ones nothing does.
     void SyncClassPassives(Player* player);
+    // Once a line's stock rank is held, its low ranks go, and the action
+    // buttons they sat on point at the stock rank.
+    void RetireLowRanks(Player* player, ClasslessWildcard::AbilityEntry const& e);
     // Clear the class tool (totem/relic item) requirement from every library
     // spell. The client patch clears the same two columns and the two must
     // agree, so this is not conditional.
@@ -640,6 +656,9 @@ private:
     std::map<uint32, ClasslessWildcard::TalentPoolEntry> _replacedTalents;
     std::map<uint32, ClasslessWildcard::Archetype> _archetypes;
     std::unordered_map<uint32, uint32> _spellToFirst;                  // any rank -> firstSpellId
+    // every spell of the low chains in cw_ability_low_ranks, which the
+    // SkillLineAbility pass leaves to LoadLowRanks
+    std::unordered_set<uint32> _lowRankSpells;
     // form/stance spell (any rank) -> the basic spells that come with it
     std::unordered_map<uint32, std::vector<uint32>> _formKits;
     // the totem items FreeTotemItems made destroyable, re-sent at login

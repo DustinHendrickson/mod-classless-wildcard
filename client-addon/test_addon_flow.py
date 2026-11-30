@@ -1120,6 +1120,77 @@ def test_browser(h):
             "and Intellect keeps its mana and crit but loses the spell power (%s)" % eff(4, 30))
 
 
+def test_level_rule(h):
+    print("--- RespectLevelRequirements: the server decides, the tags follow the realm")
+    CW = h.CW
+    # a level 20 Hero looking at a level 55 ability and a tier-10 (level 55) talent
+    h.recv(state(0, level=20))
+    CW.SetTab("ABIL")
+    row = "AB|6|0|1|45477:1:2:0:0:55:2;"
+    tal = "TL|398|0|1|1234:49143:0:0:1:9:1;"
+
+    h.recv(row)
+    w = CW.abilEntries[1]
+    h.check("ff4444Lv 55" in str(w.sub["__text"]) and str(w.tipLine) == "Requires level 55",
+            "with the rule on, a level 55 ability is red and says so: %r / %r"
+            % (str(w.sub["__text"]), str(w.tipLine)))
+    h.clear_sent()
+    h.click(w)
+    h.check("BUY 45477" in h.sent(),
+            "the click still goes to the server, which answers why it refuses (%s)" % h.sent())
+
+    # the realm switches the rule off: field 33 of CFG
+    cfg = "CFG|2|0|1|1|5|3|2|12|1|2|3|4|6|9|3|12|4|15|5|30|100|20|150|60|400|4|20|70|0|30|100"
+    h.recv(cfg + "|0")
+    h.recv(row)
+    w = CW.abilEntries[1]
+    h.check("aaaaaaLv 55" in str(w.sub["__text"]) and str(w.tipLine) == "Click to learn",
+            "with the rule off it is grey and offered: %r / %r" % (str(w.sub["__text"]), str(w.tipLine)))
+    h.clear_sent()
+    h.click(w)
+    h.check("BUY 45477" in h.sent(), "and the click buys it (%s)" % h.sent())
+    h.recv(tal)
+    t = CW.talEntries[1]
+    h.check("aaaaaaLv 55" in str(t.sub["__text"]) and str(t.tipLine) == "Click to learn a rank",
+            "a talent row past the Hero's tier is grey and offered too: %r / %r"
+            % (str(t.sub["__text"]), str(t.tipLine)))
+
+    # an older server sends no field 33, and the rule stays as it was
+    h.recv(cfg + "|1")
+    h.recv(cfg)
+    h.recv(tal)
+    t = CW.talEntries[1]
+    h.check("ff4444Lv 55" in str(t.sub["__text"]) and str(t.tipLine) == "Requires level 55",
+            "back on, and a CFG without the field leaves it on: %r / %r"
+            % (str(t.sub["__text"]), str(t.tipLine)))
+
+
+def test_low_rank_tooltips(h):
+    print("--- Death Knight low ranks: a line's tooltip is the rank the Hero would be taught")
+    CW = h.CW
+    # Icy Touch: stock rank 1 at 55, low ranks at 10, 15, 20, 25
+    h.recv("LR|45477@55:958256@10,958257@15,958258@20,958259@25;")
+    h.check(CW.ShownSpell(45477) == 45477, "nothing changes until the table is complete (LRE)")
+    h.recv("LRE|")
+    for level, want in ((5, 958256), (20, 958258), (24, 958258), (54, 958259), (55, 45477), (70, 45477)):
+        h.recv(state(0, level=level))
+        h.check(CW.ShownSpell(45477) == want, "level %d shows %d (%s)" % (level, want, CW.ShownSpell(45477)))
+    h.check(CW.ShownSpell(133) == 133, "a line without low ranks shows its own rank 1")
+
+    h.recv(state(0, level=20))
+    CW.SetTab("ABIL")
+    h.recv("AB|6|0|1|45477:1:2:0:0:10:2;")
+    w = CW.abilEntries[1]
+    w["__scripts"]["OnEnter"](w)
+    h.check(str(h.rt.eval("TIP.link")) == "spell:958258",
+            "hovering the browser row draws the level-20 rank (%s)" % h.rt.eval("TIP.link"))
+    h.clear_sent()
+    h.click(w)
+    h.check("BUY 45477" in h.sent(), "and buying still names the line by its stock rank 1 (%s)" % h.sent())
+    # leave no table behind for the flows after this one
+    h.recv("LRE|")
+
+
 def test_state_packet(h):
     print("--- state packet: read by position, extra fields ignored")
     CW = h.CW
@@ -5140,6 +5211,8 @@ def main():
     test_intro(h)
     test_wizard(h)
     test_browser(h)
+    test_level_rule(h)
+    test_low_rank_tooltips(h)
     test_state_packet(h)
     test_auto_hand(h)
     test_hand_animation(h)

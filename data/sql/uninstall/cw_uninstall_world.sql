@@ -87,11 +87,12 @@ DELETE FROM `item_template` WHERE `entry` IN (990101, 990102)
 DELETE FROM `conditions` WHERE `SourceTypeOrReferenceId` = 23 AND `SourceGroup` = 990100;
 
 -- The split vendor lists: one packet holds 150 items, so the catalogue is
--- spread over lists 990110+, each fronted by its own unspawned creature_template
--- clone. Remove those with their rows.
-DELETE FROM `npc_vendor` WHERE `entry` BETWEEN 990110 AND 990209;
-DELETE FROM `creature_template_model` WHERE `CreatureID` BETWEEN 990110 AND 990209;
-DELETE FROM `creature_template` WHERE `entry` BETWEEN 990110 AND 990209;
+-- spread over lists 990200+ (990110+ before), each fronted by its own unspawned
+-- creature_template clone, and the forged summons sit in 990110+. Remove those
+-- with their rows.
+DELETE FROM `npc_vendor` WHERE `entry` BETWEEN 990110 AND 990299;
+DELETE FROM `creature_template_model` WHERE `CreatureID` BETWEEN 990110 AND 990299;
+DELETE FROM `creature_template` WHERE `entry` BETWEEN 990110 AND 990299;
 
 -- Hero Advancement NPC: vendor, template and spawns (schema-adaptive:
 -- playerbots forks use creature.id1, stock uses creature.id)
@@ -138,7 +139,8 @@ DELETE FROM `spell_script_names` WHERE `ScriptName` IN
      'spell_cw_flask_of_the_north', 'spell_cw_t3_6p_bonus',
      'spell_cw_deathbringers_will', 'spell_cw_aura_of_madness',
      'spell_cw_warrior_stance', 'spell_cw_dk_advantage_t10_4p',
-     'spell_cw_swear_vendetta');
+     'spell_cw_swear_vendetta', 'spell_cw_improved_barkskin',
+     'spell_cw_dk_sudden_doom');
 INSERT IGNORE INTO `spell_script_names` (`spell_id`, `ScriptName`) VALUES
 (37705, 'spell_item_healing_trance'),
 (60510, 'spell_item_soul_preserver'),
@@ -156,6 +158,7 @@ INSERT IGNORE INTO `spell_script_names` (`spell_id`, `ScriptName`) VALUES
 -- uninstalled the module kept the core's scripts bound to nothing
 (61013, 'spell_pet_hit_expertise_scalling'),
 (61017, 'spell_pet_hit_expertise_scalling'),
+(-49018, 'spell_dk_sudden_doom'),
 (-49182, 'spell_dk_blade_barrier'),
 (-49208, 'spell_dk_death_rune'),
 (-49467, 'spell_dk_death_rune'),

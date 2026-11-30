@@ -71,7 +71,9 @@ local CW = {
               rerollsPerLevel = 3, synBase = 10, synInc = 10, banRolls = 25,
               weightCommon = 100, weightLegendary = 25, xpFirst = 100, xpPerRank = 50,
               xpMax = 300, statPct = 3, statMax = 15, maxLevel = 80, defaultMode = 0,
-              otherXpPerRank = 25, otherXpMax = 100 },
+              otherXpPerRank = 25, otherXpMax = 100,
+              -- RespectLevelRequirements: 0 means nothing waits on a level
+              levelReqs = 1 },
     abilPage = 0, abilTotal = 1, abilRows = {},
     tabs = {}, tabIndex = 1,
     talPage = 0, talTotal = 1, talRows = {},
@@ -762,7 +764,7 @@ local function MakeEntry(x, y, width, index)
         if self.spellId then
             GameTooltip:Hide()   -- the same link on a shown tooltip toggles it off
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetHyperlink("spell:" .. self.spellId)
+            GameTooltip:SetHyperlink("spell:" .. CW.ShownSpell(self.spellId))
             if self.tipLine then GameTooltip:AddLine(self.tipLine, 0.9, 0.8, 0.4) end
             GameTooltip:Show()
         end
@@ -960,7 +962,7 @@ for i = 1, BUILD_ROWS do
         if self.spellId then
             GameTooltip:Hide()   -- the same link on a shown tooltip toggles it off
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-            GameTooltip:SetHyperlink("spell:" .. self.spellId)
+            GameTooltip:SetHyperlink("spell:" .. CW.ShownSpell(self.spellId))
             if self.note then
                 GameTooltip:AddLine(" ")
                 GameTooltip:AddLine(self.note, 0.6, 0.6, 0.6, true)
@@ -1238,7 +1240,7 @@ do
             if not self.spellId then return end
             GameTooltip:Hide()   -- the same link on a shown tooltip toggles it off
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetHyperlink("spell:" .. self.spellId)
+            GameTooltip:SetHyperlink("spell:" .. CW.ShownSpell(self.spellId))
             GameTooltip:Show()
         end)
         r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1948,7 +1950,7 @@ do
         if not self.spellId then return end
         GameTooltip:Hide()   -- the same link on a shown tooltip toggles it off
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetHyperlink("spell:" .. self.spellId)
+        GameTooltip:SetHyperlink("spell:" .. CW.ShownSpell(self.spellId))
         GameTooltip:Show()
     end)
     fly.abilityBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -3143,7 +3145,7 @@ do
                 if not self.spellId then return end
                 GameTooltip:Hide()   -- the same link on a shown tooltip toggles it off
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetHyperlink("spell:" .. self.spellId)
+                GameTooltip:SetHyperlink("spell:" .. CW.ShownSpell(self.spellId))
                 GameTooltip:Show()
             end)
             r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -4082,7 +4084,7 @@ do
             GameTooltip:Hide()   -- the same link on a shown tooltip toggles it off
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
             if self.spellId then
-                GameTooltip:SetHyperlink("spell:" .. self.spellId)
+                GameTooltip:SetHyperlink("spell:" .. CW.ShownSpell(self.spellId))
             else
                 GameTooltip:SetText(self.name:GetText() or "")
             end
@@ -5306,10 +5308,32 @@ local function PendingSpent()
     return total
 end
 
+-- The spell a panel shows for a line. Panels name a line by its stock rank 1,
+-- and a Death Knight line with low ranks (the server's LR message) teaches
+-- those below its stock level, so the tooltip is the one the Hero would be
+-- taught now. Any other id comes back as it went in.
+function CW.ShownSpell(id)
+    local line = id and CW.lowRanks and CW.lowRanks[tonumber(id)]
+    if not line then return id end
+    local level = (CW.state and CW.state.level) or UnitLevel("player") or 1
+    if level >= line.stock then return id end
+    local shown = line.ranks[1][1]
+    for _, r in ipairs(line.ranks) do
+        if r[2] <= level then shown = r[1] end
+    end
+    return shown
+end
+
+-- Out of reach only on a realm that holds purchases and rolls to a level; with
+-- RespectLevelRequirements off the server takes them at any level.
+function CW.AboveLevel(lvl, playerLevel)
+    return CW.rules.levelReqs ~= 0 and (lvl or 1) > (playerLevel or 1)
+end
+
 local function LevelTag(lvl, playerLevel)
     if not lvl or lvl <= 1 then return "" end
-    return (lvl > (playerLevel or 1)) and ("  |cffff4444Lv " .. lvl .. "|r")
-                                       or ("  |cffaaaaaaLv " .. lvl .. "|r")
+    return CW.AboveLevel(lvl, playerLevel) and ("  |cffff4444Lv " .. lvl .. "|r")
+                                          or ("  |cffaaaaaaLv " .. lvl .. "|r")
 end
 
 -- The button carries the count, so the panel does not have to be open to see
@@ -5417,14 +5441,16 @@ local function RenderAbilPane()
                     w.tipLine = "Known"
                 elseif s.mode ~= 0 then
                     w.tipLine = "Choose the Classless path to buy abilities."
-                elseif (e.lvl or 1) > (s.level or 1) then
+                elseif CW.AboveLevel(e.lvl, s.level) then
                     w.tipLine = "Requires level " .. e.lvl
                 else
                     w.tipLine = "Click to learn"
                 end
+                -- The server decides, as it does for talents: it knows the
+                -- realm's level rule and says why when it refuses.
                 local id = e.id
                 w:SetScript("OnClick", function()
-                    if s.mode == 0 and e.owned ~= 1 and (e.lvl or 1) <= (CW.state.level or 1) then
+                    if s.mode == 0 and e.owned ~= 1 then
                         Send("BUY " .. id)
                     end
                 end)
@@ -5517,7 +5543,7 @@ local function RenderTalPane()
                     w.tipLine = "Maxed"
                 elseif s.mode ~= 0 then
                     w.tipLine = "Choose the Classless path to buy talents."
-                elseif (tlvl or 1) > (s.level or 1) then
+                elseif CW.AboveLevel(tlvl, s.level) then
                     w.tipLine = "Requires level " .. tlvl
                 else
                     w.tipLine = "Click to learn a rank"
@@ -8206,7 +8232,7 @@ rvHover:SetScript("OnEnter", function(self)
     if d and d.spell and anim.phase == "shown" then
         GameTooltip:Hide()   -- the same link on a shown tooltip toggles it off
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetHyperlink("spell:" .. d.spell)
+        GameTooltip:SetHyperlink("spell:" .. CW.ShownSpell(d.spell))
         GameTooltip:Show()
     end
 end)
@@ -8665,7 +8691,7 @@ function rvFX.ScanSpell(spellId)
     local out, tip = {}, rvFX.scan
     if not tip or not spellId then return out end
     if tip.ClearLines then tip:ClearLines() end
-    if not pcall(tip.SetHyperlink, tip, "spell:" .. spellId) then return out end
+    if not pcall(tip.SetHyperlink, tip, "spell:" .. CW.ShownSpell(spellId)) then return out end
     -- The client's own lines carry the client patch's LOWERED cost and
     -- cooldown, so they get the same correction GameTooltip does, and a spell
     -- with none yet is put to the server (the answer redraws whatever showed it).
@@ -9977,10 +10003,29 @@ local function HandleMessage(msg)
         num(22, "weightCommon"); num(23, "weightLegendary")
         num(24, "xpFirst"); num(25, "xpPerRank"); num(26, "xpMax")
         num(27, "statPct"); num(28, "statMax"); num(29, "maxLevel"); num(30, "defaultMode")
-        num(31, "otherXpPerRank"); num(32, "otherXpMax")
+        num(31, "otherXpPerRank"); num(32, "otherXpMax"); num(33, "levelReqs")
         if CW.RefreshHelpText then CW.RefreshHelpText() end
         RenderList()
 
+    elseif kind == "LR" then
+        -- low ranks below a line: "line@stocklevel:spell@level,...;" pieces,
+        -- gathered until LRE so a half-sent table is never used
+        CW.lowRanksPending = CW.lowRanksPending or {}
+        for piece in string.gmatch(p[2] or "", "([^;]+)") do
+            local line, stock, list = piece:match("^(%d+)@(%d+):(.+)$")
+            if line then
+                local ranks = {}
+                for spell, level in list:gmatch("(%d+)@(%d+)") do
+                    tinsert(ranks, { tonumber(spell), tonumber(level) })
+                end
+                if #ranks > 0 then
+                    CW.lowRanksPending[tonumber(line)] = { stock = tonumber(stock), ranks = ranks }
+                end
+            end
+        end
+    elseif kind == "LRE" then
+        CW.lowRanks = CW.lowRanksPending or {}
+        CW.lowRanksPending = nil
     elseif kind == "RV" then
         -- a wildcard roll happened: refresh state (reroll charges/scrolls
         -- changed) and play the d20 reveal

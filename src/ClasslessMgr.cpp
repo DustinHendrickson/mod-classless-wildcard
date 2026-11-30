@@ -64,6 +64,17 @@ namespace
         ChatHandler(player->GetSession()).SendSysMessage(std::string(MSG_PREFIX) + text);
     }
 
+    // Does this level teach rank i of the line? Rank 1 always, the rest at their
+    // level. A line with low ranks teaches them only until its first stock rank
+    // is reached: from there the stock ranks stand in for them, and teaching
+    // both would put two chains of the same spell in the book.
+    bool RankTaught(AbilityEntry const& e, size_t i, uint8 level)
+    {
+        if (i < e.lowRanks && e.lowRanks < e.rankLevels.size() && e.rankLevels[e.lowRanks] <= level)
+            return false;
+        return i == 0 || e.rankLevels[i] <= level;
+    }
+
     // A title as it reads on this character's name ("Arthas the Reborn"),
     // in the client's own language where the row has one. Empty if the
     // title is not loaded.
@@ -229,16 +240,18 @@ void ClasslessMgr::LoadConfig(bool /*reload*/)
     parseKit(sConfigMgr->GetOption<std::string>("ClasslessWildcard.Riding.Grants",
         "33388:20,33391:40,34090:60,54197:68,34091:70"), cfg.ridingGrants);
 
-    // Runeforging on the same terms, at the levels the Death Knight trainer
-    // sells each rune: Razorice and Cinderglacier 55, Spellshattering and
+    // Runeforging on the same terms. The Death Knight trainer sells the runes
+    // from 55 to 72 (Razorice and Cinderglacier 55, Spellshattering and
     // Spellbreaking 57, Lichbane 60, Swordshattering and Swordbreaking 63,
-    // Fallen Crusader 70, Stoneskin Gargoyle and Nerubian Carapace 72.
-    // Runeforging itself (53428) is on no trainer list at all -- a Death
-    // Knight gets it with the class, at 55.
+    // Fallen Crusader 70, Stoneskin Gargoyle and Nerubian Carapace 72), and a
+    // Hero has the Death Knight's other abilities from 10, spread the same way
+    // (SpreadDeathKnightLevels): 10, 16, 24, 32, 52 and 58. Runeforging itself
+    // (53428) is on no trainer list at all -- a Death Knight gets it with the
+    // class.
     cfg.runeforgingEnable = sConfigMgr->GetOption<bool>("ClasslessWildcard.Runeforging.Enable", true);
     parseKit(sConfigMgr->GetOption<std::string>("ClasslessWildcard.Runeforging.Grants",
-        "53428:55,53341:55,53343:55,53342:57,54447:57,53331:60,53323:63,54446:63,"
-        "53344:70,62158:72,70164:72"), cfg.runeforgingGrants);
+        "53428:10,53341:10,53343:10,53342:16,54447:16,53331:24,53323:32,54446:32,"
+        "53344:52,62158:58,70164:58"), cfg.runeforgingGrants);
 
     cfg.teachProficiencies = sConfigMgr->GetOption<bool>("ClasslessWildcard.TeachProficiencies", true);
     cfg.armorWeight = sConfigMgr->GetOption<bool>("ClasslessWildcard.ArmorWeight.Enable", true);
@@ -442,6 +455,20 @@ void ClasslessMgr::BuildLibrary()
     _skillLearnedClassSpells.clear();
     _talents.clear();
     _spellToFirst.clear();
+
+    // The low ranks under the Death Knight lines are attached to their line by
+    // LoadLowRanks, and must never enter the pool as lines of their own: their
+    // rows carry the Death Knight's skill line so the client files them in its
+    // tab, and named like the stock line and longer than it, the name dedupe
+    // below would keep the low chain and throw the stock one out.
+    _lowRankSpells.clear();
+    if (WorldDatabase.Query("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
+                            "AND TABLE_NAME = 'cw_ability_low_ranks'"))
+        if (QueryResult low = WorldDatabase.Query("SELECT low_first_spell FROM cw_ability_low_ranks"))
+            do
+                for (uint32 sp = low->Fetch()[0].Get<uint32>(); sp; sp = sSpellMgr->GetNextSpellInChain(sp))
+                    _lowRankSpells.insert(sp);
+            while (low->NextRow());
 
     uint32 const dkMask = 1 << (CLASS_DEATH_KNIGHT - 1);
 
@@ -687,7 +714,7 @@ void ClasslessMgr::BuildLibrary()
     for (uint32 i = 0; i < sSkillLineAbilityStore.GetNumRows(); ++i)
     {
         SkillLineAbilityEntry const* sla = sSkillLineAbilityStore.LookupEntry(i);
-        if (!sla)
+        if (!sla || _lowRankSpells.count(sla->Spell))
             continue;
         uint32 const slaClassMask = classMaskOf(sla);
         if (!slaClassMask)
@@ -1150,6 +1177,9 @@ void ClasslessMgr::BuildLibrary()
     LoadOverrides(&overridden);
     // now the bases are final, and the variants can be told what they vary
     ResyncVariants(overridden);
+    // after the variants and their rarity, before anything that walks ranks
+    LoadLowRanks();
+    SpreadDeathKnightLevels();
     BuildFormSpellMap();
     LoadFormKits();
     BuildClassPassives();
@@ -1157,6 +1187,7 @@ void ClasslessMgr::BuildLibrary()
     StripSpellTools();
     FreeTotemItems();
     GateOverpowerOnDodge();
+    OpenRuneforging();
     PrepareNemesisTrack();
     PrepareSwearVendetta();
     LoadTalentReach();
@@ -1747,6 +1778,139 @@ void ClasslessMgr::LoadVariants()
     LOG_INFO("module.classless",
              "mod-classless-wildcard: {} elemental variants registered ({} skipped), generation {}",
              added, skipped, generation);
+}
+
+// Every Death Knight ability starts at 55 with level-55 numbers. The ones whose
+// numbers are tied to level get a chain of low ranks (10 to 50) below the stock
+// ones, made by gen_low_ranks.py, and so do the elemental copies of the strikes.
+// They go in front of the line's ranks here; firstSpellId stays the stock rank
+// 1, which is what saved characters, archetypes and the addon name the line by.
+// Run after the variants are loaded, since those are lines too.
+void ClasslessMgr::LoadLowRanks()
+{
+    if (!WorldDatabase.Query("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
+                             "AND TABLE_NAME = 'cw_ability_low_ranks'"))
+        return;
+    QueryResult result = WorldDatabase.Query("SELECT line_first_spell, low_first_spell FROM cw_ability_low_ranks");
+    if (!result)
+        return;
+
+    uint32 lines = 0, skipped = 0;
+    do
+    {
+        Field* f = result->Fetch();
+        uint32 const lineFirst = f[0].Get<uint32>();
+        uint32 const lowFirst = f[1].Get<uint32>();
+
+        // Death Knight content off, or elemental variants off for a copy
+        auto lineItr = _abilities.find(lineFirst);
+        if (lineItr == _abilities.end() || lineItr->second.lowRanks || lineItr->second.rankLevels.empty())
+        {
+            ++skipped;
+            continue;
+        }
+        AbilityEntry& e = lineItr->second;
+
+        std::vector<uint32> low;
+        std::vector<uint8> levels;
+        for (uint32 sp = lowFirst; sp; sp = sSpellMgr->GetNextSpellInChain(sp))
+        {
+            SpellInfo const* info = sSpellMgr->GetSpellInfo(sp);
+            if (!info)
+                break;
+            low.push_back(sp);
+            levels.push_back(uint8(info->SpellLevel ? info->SpellLevel : info->BaseLevel));
+        }
+        if (low.empty() || low.size() > 255 || levels.back() > e.rankLevels.front())
+        {
+            LOG_WARN("module.classless",
+                     "mod-classless-wildcard: low ranks {} skipped: missing from spell_dbc, or not below line {}",
+                     lowFirst, lineFirst);
+            ++skipped;
+            continue;
+        }
+
+        e.ranks.insert(e.ranks.begin(), low.begin(), low.end());
+        e.rankLevels.insert(e.rankLevels.begin(), levels.begin(), levels.end());
+        e.lowRanks = uint8(low.size());
+        // The line's own tab. SyncSpellbookTabs keeps a class skill line only
+        // while something owned files under it, and removing a line unlearns
+        // every spell on it (HAZARDS.md): a Hero holding only the low ranks
+        // has to keep the stock line's tab. Horn of Winter's rows carry no
+        // class mask, so the SkillLineAbility pass never filed them at all.
+        auto tab = _spellSkillLine.find(lineFirst);
+        uint16 const tabLine = tab != _spellSkillLine.end() ? tab->second : 0;
+        for (uint32 sp : low)
+        {
+            _spellToFirst[sp] = lineFirst;
+            if (tabLine)
+                _spellSkillLine[sp] = tabLine;
+        }
+        ++lines;
+    } while (result->NextRow());
+
+    std::string generation = "unknown";
+    if (WorldDatabase.Query("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
+                            "AND TABLE_NAME = 'cw_ability_low_ranks_meta'"))
+        if (QueryResult gen = WorldDatabase.Query(
+                "SELECT `value` FROM cw_ability_low_ranks_meta WHERE `key` = 'generation'"))
+            generation = gen->Fetch()[0].Get<std::string>();
+
+    LOG_INFO("module.classless",
+             "mod-classless-wildcard: low ranks put under {} lines ({} skipped), generation {}",
+             lines, skipped, generation);
+}
+
+void ClasslessMgr::SpreadDeathKnightLevels()
+{
+    uint8 lowStart = 0;
+    for (auto const& [firstSpell, e] : _abilities)
+        if (e.lowRanks)
+            lowStart = lowStart ? std::min(lowStart, e.rankLevels.front()) : e.rankLevels.front();
+    // without the low ranks loaded, the Death Knight's own levels stand
+    if (!lowStart)
+        return;
+
+    uint32 const from = sWorld->getIntConfig(CONFIG_START_HEROIC_PLAYER_LEVEL);
+    uint32 const cap = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
+    if (from <= lowStart || cap <= from)
+        return;
+
+    uint32 const dkMask = 1u << (CLASS_DEATH_KNIGHT - 1);
+    uint32 spread = 0;
+    for (auto& [firstSpell, e] : _abilities)
+    {
+        if (e.lowRanks || e.classMask != dkMask)
+            continue;
+        // Acherus Deathcharger keeps 55: the class mounts come at 20, 40 and
+        // 55 with the riding they need, and at 10 there is no riding at all
+        if (SpellInfo const* info = sSpellMgr->GetSpellInfo(firstSpell); info && info->HasAura(SPELL_AURA_MOUNTED))
+            continue;
+        for (uint8& level : e.rankLevels)
+            if (level >= from)
+                level = uint8(lowStart + ((uint32(level) - from) * (cap - lowStart) + (cap - from) / 2) / (cap - from));
+        ++spread;
+    }
+    LOG_INFO("module.classless",
+             "mod-classless-wildcard: {} Death Knight lines spread from levels {}-{} over {}-{}",
+             spread, from, cap, uint32(lowStart), cap);
+}
+
+void ClasslessMgr::OpenRuneforging()
+{
+    uint32 opened = 0;
+    for (uint32 i = 0; i < sSkillLineAbilityStore.GetNumRows(); ++i)
+    {
+        SkillLineAbilityEntry const* sla = sSkillLineAbilityStore.LookupEntry(i);
+        if (!sla || sla->SkillLine != SKILL_RUNEFORGING)
+            continue;
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(sla->Spell);
+        if (!info || info->BaseLevel <= 1 || !info->HasEffect(SPELL_EFFECT_ENCHANT_ITEM))
+            continue;
+        const_cast<SpellInfo*>(info)->BaseLevel = 1;
+        ++opened;
+    }
+    LOG_INFO("module.classless", "mod-classless-wildcard: {} rune spells take a weapon of any level", opened);
 }
 
 // A talent that teaches a spell (Pyroblast, Mortal Strike, Mangle) is, on a
@@ -2511,7 +2675,7 @@ ClasslessMgr::ArchetypePlan ClasslessMgr::PlanArchetype(Archetype const& arch, u
             return false;
         for (size_t i = 0; i < e->ranks.size(); ++i)
             if (e->ranks[i] == spell)
-                return i == 0 || e->rankLevels[i] <= now;
+                return RankTaught(*e, i, now);
         return false;
     };
     // What lands for free, the way the grants do it: the kit, then the form
@@ -6420,6 +6584,54 @@ void ClasslessMgr::AnnounceState(Player* player)
 // Grant / remove internals
 // -------------------------------------------------------------------------
 
+namespace
+{
+    // Point the action buttons on one spell at another. The client moves its
+    // own on SMSG_SUPERCEDED_SPELL; these are the server's copy, which the next
+    // login would otherwise drop as a spell the character does not know. The
+    // other talent spec's buttons are not loaded, so they are moved in the table.
+    void MoveActionButtons(Player* player, uint32 from, uint32 to)
+    {
+        for (uint8 button = 0; button < MAX_ACTION_BUTTONS; ++button)
+            if (ActionButton const* ab = player->GetActionButton(button))
+                if (ab->GetType() == ACTION_BUTTON_SPELL && ab->GetAction() == from)
+                    player->addActionButton(button, to, ACTION_BUTTON_SPELL);
+        CharacterDatabase.Execute(
+            "UPDATE character_action SET action = {} WHERE guid = {} AND spec <> {} AND type = {} AND action = {}",
+            to, player->GetGUID().GetCounter(), uint32(player->GetActiveSpec()), uint32(ACTION_BUTTON_SPELL), from);
+    }
+}
+
+void ClasslessMgr::RetireLowRanks(Player* player, AbilityEntry const& e)
+{
+    if (!e.lowRanks || e.ranks.size() <= e.lowRanks)
+        return;
+    uint32 lowTop = 0, stockTop = 0;
+    for (size_t i = 0; i < e.ranks.size(); ++i)
+    {
+        if (!player->HasSpell(e.ranks[i]))
+            continue;
+        if (i < e.lowRanks)
+            lowTop = e.ranks[i];
+        else
+            stockTop = e.ranks[i];
+    }
+    if (!stockTop || !lowTop)
+        return;
+
+    // the stock chain is not the low one, so learning it superseded nothing
+    WorldPacket data(SMSG_SUPERCEDED_SPELL, 4 + 4);
+    data << uint32(lowTop);
+    data << uint32(stockTop);
+    player->SendDirectMessage(&data);
+    for (size_t i = e.lowRanks; i-- > 0;)
+        if (player->HasSpell(e.ranks[i]))
+        {
+            MoveActionButtons(player, e.ranks[i], stockTop);
+            player->removeSpell(e.ranks[i], SPEC_MASK_ALL, false);
+        }
+}
+
 void ClasslessMgr::GrantAbilityInternal(Player* player, AbilityEntry const& e, GrantSource source, bool persist,
                                         bool announce)
 {
@@ -6433,9 +6645,10 @@ void ClasslessMgr::GrantAbilityInternal(Player* player, AbilityEntry const& e, G
     // learn rank 1 always, higher ranks as level allows
     uint8 level = player->GetLevel();
     for (size_t i = 0; i < e.ranks.size(); ++i)
-        if (i == 0 || e.rankLevels[i] <= level)
+        if (RankTaught(e, i, level))
             if (!player->HasSpell(e.ranks[i]))
                 player->learnSpell(e.ranks[i]);
+    RetireLowRanks(player, e);
 
     if (persist)
         CharacterDatabase.Execute(
@@ -7702,7 +7915,7 @@ void ClasslessMgr::UpdateAbilityRanks(Player* player)
         bool holdsAny = false;
         for (size_t i = 0; i < e->ranks.size(); ++i)
         {
-            if (i == 0 || e->rankLevels[i] <= level)
+            if (RankTaught(*e, i, level))
                 allowed = i;
             if (player->HasSpell(e->ranks[i]))
             {
@@ -7721,22 +7934,30 @@ void ClasslessMgr::UpdateAbilityRanks(Player* player)
         // the client is told to swap every action button from the rank it
         // held to this one. Heirlooms only: nothing else outlives a Rebirth,
         // and a level never drops any other way.
+        //
+        // Every held rank above is taken off on its own, top first: a line
+        // with low ranks is two chains, and a Hero reborn below them holds the
+        // stock one, which removing the next low rank would not reach.
         if (owned.source == GrantSource::Heirloom && holdsAny && held > allowed)
         {
             uint32 const was = e->ranks[held];
             uint32 const now = e->ranks[allowed];
-            player->removeSpell(e->ranks[allowed + 1], SPEC_MASK_ALL, false);
+            for (size_t i = e->ranks.size(); i-- > allowed + 1;)
+                if (player->HasSpell(e->ranks[i]))
+                    player->removeSpell(e->ranks[i], SPEC_MASK_ALL, false);
             player->removeSpell(now, SPEC_MASK_ALL, false);
             player->learnSpell(now);
             WorldPacket data(SMSG_SUPERCEDED_SPELL, 4 + 4);
             data << uint32(was);
             data << uint32(now);
             player->SendDirectMessage(&data);
+            MoveActionButtons(player, was, now);
         }
 
         for (size_t i = 0; i < e->ranks.size(); ++i)
-            if ((i == 0 || e->rankLevels[i] <= level) && !player->HasSpell(e->ranks[i]))
+            if (RankTaught(*e, i, level) && !player->HasSpell(e->ranks[i]))
                 player->learnSpell(e->ranks[i]);
+        RetireLowRanks(player, *e);
     }
 }
 

@@ -28,6 +28,7 @@
 #include "Optional.h"
 #include "Pet.h"
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <vector>
 #include "Player.h"
@@ -107,6 +108,88 @@ static int32 CW_FeralWeaponAP(Player* player)
         total += bonus + proto->getFeralBonus(dpsMod);
     }
     return total;
+}
+
+// The base armor the character's gear gives, and how much of it comes from
+// cloth and leather (Player::_ApplyItemBonuses: an item's own armor, an
+// heirloom's from its scaling at this level, less ArmorDamageModifier; only
+// cloth, leather, mail, plate and shields count as BASE).
+struct CW_BaseArmor
+{
+    float clothAndLeather = 0.0f;
+    float total = 0.0f;
+};
+
+static CW_BaseArmor CW_ItemBaseArmor(Player* player)
+{
+    CW_BaseArmor out;
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+    {
+        Item* item = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (!item || item->IsBroken())
+            continue;
+        ItemTemplate const* proto = item->GetTemplate();
+        if (proto->Class != ITEM_CLASS_ARMOR)
+            continue;
+        bool const light = proto->SubClass == ITEM_SUBCLASS_ARMOR_CLOTH
+            || proto->SubClass == ITEM_SUBCLASS_ARMOR_LEATHER;
+        if (!light && proto->SubClass != ITEM_SUBCLASS_ARMOR_MAIL
+            && proto->SubClass != ITEM_SUBCLASS_ARMOR_PLATE && proto->SubClass != ITEM_SUBCLASS_ARMOR_SHIELD)
+            continue;
+
+        uint32 armor = proto->Armor;
+        if (proto->ScalingStatValue)
+        {
+            ScalingStatDistributionEntry const* ssd = proto->ScalingStatDistribution
+                ? sScalingStatDistributionStore.LookupEntry(proto->ScalingStatDistribution) : nullptr;
+            uint32 level = player->GetLevel();
+            if (ssd && level > ssd->MaxLevel)
+                level = ssd->MaxLevel;
+            if (ScalingStatValuesEntry const* ssv = sScalingStatValuesStore.LookupEntry(level))
+                if (uint32 const scaled = ssv->getArmorMod(proto->ScalingStatValue))
+                    armor = scaled;
+        }
+        else if (armor && proto->ArmorDamageModifier)
+            armor -= uint32(proto->ArmorDamageModifier);
+
+        out.total += float(armor);
+        if (light)
+            out.clothAndLeather += float(armor);
+    }
+    return out;
+}
+
+// Improved Barkskin's armor half, 66530. The core casts it when a form ends and
+// removes it when one starts, nothing else: a login, where no form changes,
+// left a druid or a Hero without it until the next shift, and dropping the
+// talent left it on. Its amount follows the gear (spell_cw_improved_barkskin),
+// so this runs on the 2-second tick and recalculates it there.
+static void CW_SyncImprovedBarkskin(Player* player)
+{
+    constexpr uint32 TALENT_RANK_1 = 63410;
+    constexpr uint32 TALENT_RANK_2 = 63411;
+    constexpr uint32 ARMOR_BONUS = 66530;
+
+    uint8 const spec = player->GetActiveSpec();
+    ShapeshiftForm const form = player->GetShapeshiftForm();
+    // the core's own condition: "while in Travel Form or while not shapeshifted"
+    bool const wanted = (player->HasTalent(TALENT_RANK_1, spec) || player->HasTalent(TALENT_RANK_2, spec))
+        && (form == FORM_NONE || form == FORM_TRAVEL);
+
+    Aura* aura = player->GetAura(ARMOR_BONUS);
+    if (!wanted)
+    {
+        if (aura)
+            player->RemoveAura(aura);
+        return;
+    }
+    if (!aura)
+    {
+        player->CastSpell(player, ARMOR_BONUS, true);
+        return;
+    }
+    if (AuraEffect* eff = aura->GetEffect(EFFECT_0))
+        eff->RecalculateAmount();
 }
 
 // The pets a Hero has put away, as the core keeps them: one list
@@ -1057,6 +1140,10 @@ public:
         // heavy armor slows casting and attacks; follows gear changes here
         sClasslessMgr->SyncArmorWeight(player);
 
+        // Improved Barkskin's armor counts cloth and leather; this follows the
+        // gear the same way, and puts it on after a login
+        CW_SyncImprovedBarkskin(player);
+
         // A pet that was away when its spell went is not caught by the sweep in
         // RemoveAbilityInternal: mounting temporarily unsummons it, so a Hero
         // who rerolls Summon Imp while mounted has no pet to send home at that
@@ -1350,6 +1437,38 @@ class spell_cw_frenzied_regeneration : public AuraScript
     {
         OnEffectPeriodic += AuraEffectPeriodicFn(spell_cw_frenzied_regeneration::HandlePeriodic,
                                                  EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+    }
+};
+
+// 66530 - Improved Barkskin (Passive), the talent's armor half
+//
+// The talent promises more armor "from cloth and leather items", and the aura
+// raises ALL base armor by its 80% or 160%. For a druid that is the same thing,
+// since a druid wears nothing else; a Hero in plate got the percentage of the
+// plate. Scaled by the share of base armor that cloth and leather give, the
+// bonus is the percentage of those items alone, and a druid's share is the
+// whole of it, so nothing changes for them.
+class spell_cw_improved_barkskin : public AuraScript
+{
+    PrepareAuraScript(spell_cw_improved_barkskin);
+
+    void CalcAmount(AuraEffect const* /*aurEff*/, int32& amount, bool& canBeRecalculated)
+    {
+        // the 2-second tick recalculates it as gear changes
+        canBeRecalculated = true;
+        Player* player = GetUnitOwner() ? GetUnitOwner()->ToPlayer() : nullptr;
+        if (!player || amount <= 0)
+            return;
+        CW_BaseArmor const armor = CW_ItemBaseArmor(player);
+        if (armor.total <= 0.0f)
+            return;
+        amount = int32(std::lround(amount * armor.clothAndLeather / armor.total));
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_cw_improved_barkskin::CalcAmount,
+                                                     EFFECT_0, SPELL_AURA_MOD_BASE_RESISTANCE_PCT);
     }
 };
 
@@ -1673,6 +1792,49 @@ class spell_cw_dk_advantage_t10_4p : public AuraScript
     void Register() override
     {
         DoCheckProc += AuraCheckProcFn(spell_cw_dk_advantage_t10_4p::CheckProc);
+    }
+};
+
+// -49018 Sudden Doom. The core fires the highest rank of the stock Death Coil
+// chain the caster knows. Below 55 a Hero holds Death Coil's low ranks instead
+// (cw_ability_low_ranks), a chain of their own, and the core's walk found
+// nothing to cast. This walks the library line, low ranks first and the stock
+// ones after, so a real Death Knight gets the same rank the core would give.
+class spell_cw_dk_sudden_doom : public AuraScript
+{
+    PrepareAuraScript(spell_cw_dk_sudden_doom);
+
+    static constexpr uint32 SPELL_DEATH_COIL_R1 = 47541;
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DEATH_COIL_R1 });
+    }
+
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo& eventInfo)
+    {
+        PreventDefaultAction();
+
+        Unit* caster = eventInfo.GetActor();
+        uint32 spellId = 0;
+        if (AbilityEntry const* line = sClasslessMgr->FindAbilityBySpell(SPELL_DEATH_COIL_R1))
+        {
+            for (uint32 rank : line->ranks)
+                if (caster->HasSpell(rank))
+                    spellId = rank;
+        }
+        else
+            for (SpellInfo const* rank = sSpellMgr->AssertSpellInfo(SPELL_DEATH_COIL_R1);
+                 rank && caster->HasSpell(rank->Id); rank = rank->GetNextRankSpell())
+                spellId = rank->Id;
+
+        if (spellId)
+            caster->CastSpell(eventInfo.GetActionTarget(), spellId, true, nullptr, aurEff);
+    }
+
+    void Register() override
+    {
+        OnEffectProc += AuraEffectProcFn(spell_cw_dk_sudden_doom::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
     }
 };
 
@@ -2293,6 +2455,7 @@ void AddClasslessPlayerScripts()
     new ClasslessPlayerScript();
     new ClasslessStableMasterScript();
     RegisterSpellScript(spell_cw_frenzied_regeneration);
+    RegisterSpellScript(spell_cw_improved_barkskin);
     RegisterSpellScript(spell_cw_judgement_of_wisdom);
     RegisterSpellScript(spell_cw_pet_hit_expertise_scaling);
     RegisterSpellScript(spell_cw_dk_blade_barrier);
@@ -2305,4 +2468,5 @@ void AddClasslessPlayerScripts()
     RegisterSpellScript(spell_cw_aura_of_madness);
     RegisterSpellScript(spell_cw_warrior_stance);
     RegisterSpellScript(spell_cw_dk_advantage_t10_4p);
+    RegisterSpellScript(spell_cw_dk_sudden_doom);
 }

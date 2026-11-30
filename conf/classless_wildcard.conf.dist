@@ -710,17 +710,19 @@ ClasslessWildcard.Runeforging.Enable = 1
 
 #    ClasslessWildcard.Runeforging.Grants
 #        Comma-separated spell:level pairs, in the same form as Riding.Grants.
-#        The default gives each rune at the level the Death Knight trainer
-#        sells it: Razorice and Cinderglacier 55, Spellshattering and
-#        Spellbreaking 57, Lichbane 60, Swordshattering and Swordbreaking 63,
-#        Fallen Crusader 70, Stoneskin Gargoyle and Nerubian Carapace 72.
+#        The Death Knight trainer sells the runes from 55 to 72, and a Hero has
+#        the Death Knight's other abilities from level 10, so the default
+#        spreads them the same way: Razorice and Cinderglacier 10,
+#        Spellshattering and Spellbreaking 16, Lichbane 24, Swordshattering and
+#        Swordbreaking 32, Fallen Crusader 52, Stoneskin Gargoyle and Nerubian
+#        Carapace 58. A rune takes a weapon of any level.
 #
 #        Runeforging itself (53428) is first in the list. It is the trade skill
 #        that opens the forge window, no trainer sells it, and without it none
 #        of the recipes can be cast at all.
-#        Default: "53428:55,53341:55,53343:55,53342:57,54447:57,53331:60,
-#                  53323:63,54446:63,53344:70,62158:72,70164:72"
-ClasslessWildcard.Runeforging.Grants = "53428:55,53341:55,53343:55,53342:57,54447:57,53331:60,53323:63,54446:63,53344:70,62158:72,70164:72"
+#        Default: "53428:10,53341:10,53343:10,53342:16,54447:16,53331:24,
+#                  53323:32,54446:32,53344:52,62158:58,70164:58"
+ClasslessWildcard.Runeforging.Grants = "53428:10,53341:10,53343:10,53342:16,54447:16,53331:24,53323:32,54446:32,53344:52,62158:58,70164:58"
 
 ########################################################################
 # 9  Class rules the module answers for a Hero

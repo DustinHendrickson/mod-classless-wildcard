@@ -149,8 +149,12 @@ namespace ClasslessWildcard
     {
         uint32 firstSpellId = 0;
         std::string name;               // rank-1 spell name (dedupe + owned-name checks)
-        std::vector<uint32> ranks;      // rank spell ids in order, [0] == firstSpellId
+        std::vector<uint32> ranks;      // rank spell ids in order, [0] == firstSpellId,
+                                        // or the first low rank on a line that has them
         std::vector<uint8>  rankLevels; // required level per rank
+        uint8  lowRanks = 0;            // how many of `ranks` are a low chain below the
+                                        // stock ones (cw_ability_low_ranks); firstSpellId
+                                        // stays the stock rank 1, ranks[lowRanks]
         uint32 classMask = 0;           // origin class(es)
         Rarity rarity = Rarity::Common;
         uint32 cost = 1;                // ability essence cost (classless mode)

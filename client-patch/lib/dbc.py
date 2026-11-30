@@ -516,6 +516,27 @@ def client_index_misses(data: bytes):
                     and r[9] < colours.get((r[1], r[2], r[3], r[8]), 0))]
 
 
+def faces_are_stock(data: bytes) -> bool:
+    """Do this table's face rows leave 0x10 free, as Blizzard's do?
+
+    The Death Knight eye glow is read from the face row, and lib/exepatch.py
+    widens that test from 0x4 to 0x14 once open_death_knight_appearance has
+    moved the Death Knight rows to 0x10. No stock face row carries 0x10 (hair,
+    facial hair, skin and underwear rows do, faces never), so that is safe on
+    Blizzard's table. A repack's table can differ: Project Reforged's ordinary
+    faces read 0x11, and with the wider test every face glowed. Such a table is
+    left as the client has it.
+    """
+    record_count, field_count, record_size, string_size = parse_header(data)
+    if field_count != CHARSECTIONS_FIELDS:
+        return False
+    for index in range(record_count):
+        row = struct.unpack_from("<10I", data, 20 + index * record_size)
+        if row[3] == CHARSECTION_FACE and row[CHARSECTIONS_FLAGS_FIELD] & CHARSECTION_DEATH_KNIGHT_TOO:
+            return False
+    return True
+
+
 def open_death_knight_appearance(data: bytes):
     """Offer the Death Knight's skin colours, faces and hair colours to all.
 

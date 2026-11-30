@@ -9,9 +9,11 @@ accepted scope, so modified UI files load.
 The byte patterns below are the ones used by the Project Reforged 3.3.5 patcher
 (https://github.com/Stormhand-dev/WoW-3.3.5-Patcher---Project-Reforged), which
 is in use on a live server. They are applied here only after verifying each one
-matches the target exe EXACTLY ONCE, so a client this set does not fit is
-refused rather than corrupted. A backup is always written first, and restore()
-puts the original back.
+matches the target exe EXACTLY ONCE, so a client this set does not fit keeps
+its own signature check rather than being corrupted. A repack's program that
+loads custom files its own way still takes every other change below where its
+bytes are found; one that none of this fits is refused. A backup is always
+written first, and restore() puts the original back.
 
 Each replacement is the same length as what it replaces (in-place byte edits:
 je/jz/jg -> jmp, and `mov eax,1` -> `mov eax,3`), so offsets never move.
@@ -376,6 +378,49 @@ def _classify(data):
     return result
 
 
+def _signature_ours(states):
+    """Is the interface-signature check the one this patch knows, whole?
+
+    A repack's own program (Project Reforged's St0ny build) already loads
+    custom files through a bypass of its own, so these patterns are absent
+    there. Everything else in this file is still found at its offsets on such a
+    build and is applied without them."""
+    core = [st for (st, sb, rb, is_core) in states if is_core]
+    return bool(core) and all(st in ("apply", "done") for st in core)
+
+
+def _wanted(sb, ours, looks):
+    """Does this run write this _PATCHES entry? The signature set (and its
+    revision-only extra, too short to trust on a build the set does not fit)
+    only on a check that is ours; the eye glow only beside the face rows it
+    reads; rune readiness always."""
+    if sb == _bytes(GLOW_SEARCH):
+        return looks
+    if sb == _bytes(RUNE_SEARCH):
+        return True
+    return ours
+
+
+def _hero_changes_in(data, states):
+    """Has an earlier run already put any Hero change into this exe?"""
+    rune = _bytes(RUNE_SEARCH)
+    return any(st == "done" for (st, sb, rb, core) in states if sb in (rune, _bytes(GLOW_SEARCH))) \
+        or any(_group_state(data, group) == "done"
+               for group in (FACE_ARROW, TOTEM_TOOL, CLASS_GATES, HERO_COLOR))
+
+
+def looks_supported(exe, will_patch=True):
+    """Will this Wow.exe have the eye glow and Face arrow fixes that the Death
+    Knight looks in CharSections.dbc need? Both already in place, or both
+    found and about to be applied."""
+    with open(exe, "rb") as handle:
+        data = handle.read()
+    glow = _bytes(GLOW_SEARCH)
+    glow_state = next(st for (st, sb, rb, core) in _classify(data) if sb == glow)
+    ready = ("apply", "done") if will_patch else ("done",)
+    return glow_state in ready and _face_arrow_state(data) in ready
+
+
 def inspect(exe):
     """Return (state, None, sha256, label). state is one of the module consts."""
     with open(exe, "rb") as handle:
@@ -387,21 +432,30 @@ def inspect(exe):
     core = [s for s in states if s[3]]
     if any(st == "ambiguous" for st, *_ in core):
         return UNKNOWN, None, digest, label
-    if core and all(st in ("apply", "done") for st, *_ in core):
-        # any site still waiting, core or not (a client patched before the eye
-        # glow site existed), means apply() has work to do
-        if any(st == "apply" for st, *_ in states) \
-                or _face_arrow_state(data) == "apply" \
-                or _group_state(data, TOTEM_TOOL) == "apply" \
-                or _group_state(data, CLASS_GATES) == "apply" \
-                or _group_state(data, HERO_COLOR) == "apply":
-            return UNPATCHED, None, digest, label
+    ours = _signature_ours(states)
+    # any site still waiting, core or not (a client patched before the eye
+    # glow site existed), means apply() has work to do
+    if any(st == "apply" and _wanted(sb, ours, True) for st, sb, rb, _c in states) \
+            or _face_arrow_state(data) == "apply" \
+            or _group_state(data, TOTEM_TOOL) == "apply" \
+            or _group_state(data, CLASS_GATES) == "apply" \
+            or _group_state(data, HERO_COLOR) == "apply":
+        return UNPATCHED, None, digest, label
+    if ours or _hero_changes_in(data, states):
         return PATCHED, None, digest, label
     return UNKNOWN, None, digest, label
 
 
-def apply(exe):
-    """Apply the interface-signature bypass. Returns a summary line."""
+def apply(exe, looks=True):
+    """Apply the interface-signature bypass and the Hero changes. Returns a
+    summary line.
+
+    Each change goes in where its own bytes are found. The signature bypass
+    needs this patch's whole set; a client whose program already loads custom
+    files its own way keeps that, and still takes every other change that
+    matches. looks=False leaves the eye glow and Face arrow fixes out, because
+    CharSections.dbc was not edited, and takes an earlier install's eye glow
+    back out: on a table whose faces carry 0x10 it lit every face."""
     with open(exe, "rb") as handle:
         data = bytearray(handle.read())
     digest = hashlib.sha256(bytes(data)).hexdigest()
@@ -415,19 +469,19 @@ def apply(exe):
                 "the interface-signature check appears more than once in this "
                 "Wow.exe, so it was not touched. This binary is not one the "
                 "known patch fits; nothing was written.")
-    core_states = [st for (st, sb, rb, core) in states if core]
-    if not core_states or any(st == "absent" for st in core_states):
-        raise RuntimeError(
-            "could not find the interface-signature check in this Wow.exe "
-            "(sha256 %s). It is not the client this patch knows, so nothing was "
-            "written. If your client already loads custom interface files, you "
-            "do not need this." % digest[:16])
+    ours = _signature_ours(states)
 
     glow = _bytes(GLOW_SEARCH)
     glow_state = next(st for (st, sb, rb, core) in states if sb == glow)
-    glow_note = {"apply": "; Death Knight eye glow follows the face",
-                 "done": "; Death Knight eye glow already follows the face",
-                 }.get(glow_state, "; eye glow site not found, left alone")
+    # as restore() does: only where the patched form is the one match
+    unglow = not looks and glow_state == "done" and _count(data, _bytes(GLOW_REPLACE)) == 1
+    if looks:
+        glow_note = {"apply": "; Death Knight eye glow follows the face",
+                     "done": "; Death Knight eye glow already follows the face",
+                     }.get(glow_state, "; eye glow site not found, left alone")
+    else:
+        glow_note = ("; Death Knight eye glow fix taken out, the face table is the client's own"
+                     if unglow else "; eye glow left alone, the face table is the client's own")
 
     rune = _bytes(RUNE_SEARCH)
     rune_state = next(st for (st, sb, rb, core) in states if sb == rune)
@@ -435,9 +489,10 @@ def apply(exe):
                   "done": "; spent runes already come back on any power bar",
                   }.get(rune_state, "; rune readiness site not found, left alone")
 
-    skin_state = _face_arrow_state(data)
+    skin_state = _face_arrow_state(data) if looks else "skipped"
     glow_note += {"apply": "; Death Knight skins reachable from any face",
                   "done": "; Death Knight skins already reachable from any face",
+                  "skipped": "",
                   }.get(skin_state, "; face arrow sites not found, left alone")
 
     totem_state = _group_state(data, TOTEM_TOOL)
@@ -455,9 +510,19 @@ def apply(exe):
                   "done": "; nameplates already show the Hero class color",
                   }.get(color_state, "; nameplate color site not found, left alone")
 
-    if not any(st == "apply" for (st, sb, rb, core) in states) \
-            and skin_state != "apply" and totem_state != "apply" and gates_state != "apply" \
-            and color_state != "apply":
+    pending = any(st == "apply" and _wanted(sb, ours, looks) for (st, sb, rb, core) in states) \
+        or unglow or skin_state == "apply" or totem_state == "apply" \
+        or gates_state == "apply" or color_state == "apply"
+    if not pending:
+        if not ours and not _hero_changes_in(data, states):
+            raise RuntimeError(
+                "could not find the interface-signature check or any of the Hero "
+                "changes in this Wow.exe (sha256 %s). It is not the client this "
+                "patch knows, so nothing was written. If your client already "
+                "loads custom interface files, it does not need this."
+                % digest[:16])
+        if not ours:
+            return "loads custom interface files its own way%s; left alone" % glow_note
         return "already accepts custom interface files%s; left alone" % glow_note
 
     backup = backup_path(exe)
@@ -466,14 +531,17 @@ def apply(exe):
 
     applied = 0
     for (st, sb, rb, core) in states:
-        if st == "apply" and sb != glow:
+        if st == "apply" and sb != glow and _wanted(sb, ours, looks):
             i = data.find(sb)
             data[i:i + len(sb)] = rb
             if sb != rune:
                 applied += 1
-    if glow_state == "apply":
+    if glow_state == "apply" and looks:
         i = data.find(glow)
         data[i:i + len(glow)] = _bytes(GLOW_REPLACE)
+    if unglow:
+        i = data.find(_bytes(GLOW_REPLACE))
+        data[i:i + len(glow)] = glow
     if skin_state == "apply":
         if _group_state(data, LEGACY_SKIN_FACE) == "done":
             _group_write(data, LEGACY_SKIN_FACE, patched=False)
@@ -492,8 +560,11 @@ def apply(exe):
     # only call the build unrecognised when the interface sites were found here
     note = "" if KNOWN_SHA256.get(digest) or not applied else \
         " (unrecognised build, but the patch sites matched exactly)"
-    head = ("patched %d site(s) to accept custom interface files" % applied
-            if applied else "already accepts custom interface files")
+    if not ours:
+        head = "loads custom interface files its own way, kept as it is"
+    else:
+        head = ("patched %d site(s) to accept custom interface files" % applied
+                if applied else "already accepts custom interface files")
     return "%s%s%s (backup: %s)" \
         % (head, glow_note, note, os.path.basename(backup))
 
