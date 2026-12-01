@@ -154,7 +154,9 @@ with your build on the right. Lock or reroll anything you own from the same wind
   Rank 10 and up, and the action bar moves with them. The other Death Knight abilities keep their
   order, spread over levels 10 to 80, and Acherus Deathcharger stays at 55 with the other class
   mounts. The runes come on the same spread (see Granted for free) and take a weapon of any level.
-  That one line is all it takes: `Runeforging.Grants` follows it without being edited.
+  `Runeforging.Grants` follows it without being edited. Turning it on takes the module's latest
+  SQL, the setting, a restart and every player re-running the client installer: see
+  [Turning on Death Knight abilities from level 10](#turning-on-death-knight-abilities-from-level-10).
 - **Everything works together.** Any relic equips, shields work, Overpower, Revenge, Riposte and
   Counterattack all fire, feral attack power works in Cat and Bear form, and pets inherit your
   hit and expertise. Overpower opens for 5 seconds when your target dodges and uses no combo
@@ -833,49 +835,196 @@ spell and talent DBC tables). Most original values are backed up first and resto
 
 ### Client (every player)
 
-Give players the `client-patch` and `client-addon` folders. With WoW **closed**, they run
-`install.bat` on Windows or `./install.sh "/path/to/WoW"` on macOS and Linux. On a Mac the
-installer patches the realm's `World of Warcraft.app`, for a Switch it patches `WoW.nro` on the
-SD card from a PC, for Android it writes a patched, signed copy of the realm's APK on the PC, and
-for a Windows client built from source it patches `Wow64.exe` and `WowClient64.exe` in `bin/Win`
-(all [dustins-client](https://github.com/DustinHendrickson/dustins-client) builds), the way it
-patches `Wow.exe`. See [`client-patch/README.md`](client-patch/README.md).
+Every player installs the client patch once, and again after each server update. It installs the
+addon, shows every class as **Hero**, replaces the class picker with one Hero entry per race, adds
+names, tooltips and icons for the new spells and items, clears the client cache, and patches the
+game program so it accepts the custom interface files (the program is backed up first). Your
+original game archives are never edited, and `--uninstall` puts the client back to stock.
 
-After that, updates are two steps: `update.bat` (or `./update.sh`) fetches the latest
-patch and addon from this repository into those two folders, then `install.bat` installs
-them. Players never need a fresh download.
+Find your kind of client below and follow its steps. The full reference, with every option and
+message, is [`client-patch/README.md`](client-patch/README.md).
 
-It installs the addon, shows every class as **Hero**, replaces the class picker with one Hero
-entry per race, adds names, tooltips and icons for the new spells and items, clears the client
-cache, and patches `Wow.exe` to allow custom interface files (backed up first). Your original
-game archives are not edited. `--uninstall` returns the client to stock.
+#### What every player needs
 
-Client and server must come from the same version of the module. After a server update, players
-re-run the installer. If an item shows a question mark or a ranged weapon says "Out of range",
-delete the `Cache` folder in the WoW directory and log back in.
+- The `client-patch` and `client-addon` folders from this repository, kept side by side in the
+  same folder (download the repository as a zip and unpack it, or `git clone` it).
+- **Python 3** (3.7 or newer). On Windows, get it from
+  [python.org/downloads](https://www.python.org/downloads/) and tick **Add python.exe to PATH** on
+  the installer's first screen. On a Mac, the `python3` that comes with Xcode's command line tools
+  is enough.
+- **World of Warcraft closed** while you install. A running game locks the files the patch writes.
+
+The installer downloads the Python libraries it needs on its own (Pillow for the icons, and for a
+new build of a client, capstone, unicorn, keystone-engine or cryptography) and stops with a
+message if it can't.
+
+#### Windows, with Blizzard's Wow.exe
+
+This is the usual 3.3.5a client: a folder with `Wow.exe` and `Data` in it.
+
+1. Close World of Warcraft.
+2. Open the `client-patch` folder and double-click **`install.bat`**.
+3. The first time, it asks for your WoW folder. Paste the path of the folder that holds `Wow.exe`
+   and `Data` (for example `C:\Games\World of Warcraft 3.3.5a`) and press Enter. It remembers the
+   folder for next time.
+4. It shows what it is about to do. Press Enter to install.
+5. Start the game.
+
+What changed: `Wow.exe` is patched (the original is kept as `Wow.exe.classless-bak`), two patch
+archives are added to `Data` and `Data\<your locale>`, the addon goes into
+`Interface\AddOns\ClasslessWildcard`, and the `Cache` folder is cleared.
+
+#### Windows, with the client built from source
+
+This is [dustins-client](https://github.com/DustinHendrickson/dustins-client) built on your own PC:
+`Wow64.exe` and `WowClient64.exe` in its `bin\Win` folder.
+
+1. Build the client as its README says. The build writes `Wow64.exe`, `WowClient64.exe` and a
+   `.map` file beside each one into `bin\Win`. Keep the `.map` files there: the installer needs them.
+2. Copy your 3.3.5a `Data` folder into `bin\Win`, so you have `bin\Win\Data`.
+3. Close the game.
+4. Open a Command Prompt in the `client-patch` folder and run:
+
+   ```
+   install.bat "C:\path\to\dustins-client\bin\Win"
+   ```
+
+5. The first install onto each build takes a minute or two longer: the installer works out where
+   the changes go in your build and checks them by running the patched code. Then it installs as
+   on Blizzard's client. Both programs are patched; each original is kept as
+   `<name>.classless-bak`.
+6. Start `Wow64.exe` or `WowClient64.exe`.
+
+Every rebuild of the client replaces the programs, so run the installer again after each build.
+The 32-bit `Wow32.exe` isn't supported.
+
+#### macOS
+
+The Mac client is `World of Warcraft.app`, the Apple Silicon build from the
+[dustins-client releases](https://github.com/DustinHendrickson/dustins-client/releases).
+
+1. Put `World of Warcraft.app` in your 3.3.5a folder, next to `Data`.
+2. Close the game.
+3. Open Terminal, go into the `client-patch` folder (type `cd `, drag the folder onto the Terminal
+   window, press Enter) and run:
+
+   ```
+   ./install.sh "/path/to/your/WoW folder"
+   ```
+
+   You can drag the WoW folder onto the Terminal window to type its path.
+4. The installer keeps your app as `World of Warcraft.app.classless-bak`, patches it and signs it
+   again (macOS needs that to start it), then installs the rest. The first install onto a new
+   build of the app takes a minute or two longer.
+5. Open the app. If macOS says it "cannot be opened", open **System Settings > Privacy &
+   Security** and click **Open Anyway** next to World of Warcraft.
+
+Later runs only need `./install.sh`: the folder is remembered.
+
+#### Nintendo Switch
+
+The Switch client is `WoW.nro` with `Wow.elf` beside it, from the
+[dustins-client releases](https://github.com/DustinHendrickson/dustins-client/releases). The
+installer runs on a PC with the SD card in it.
+
+1. Set up the game on the SD card as the release says: `sdmc:/switch/wow/WoW.nro`, `Wow.elf`
+   next to it, and your `Data` folder next to both. Keep `Wow.elf` there: the installer reads it
+   to find its way around each new Switch build.
+2. Put the SD card in your PC (or reach it any other way the PC can open).
+3. Run the installer on the card's `switch/wow` folder. On Windows, from a Command Prompt in the
+   `client-patch` folder (use your card's drive letter):
+
+   ```
+   install.bat "E:\switch\wow"
+   ```
+
+   On a Mac or Linux PC: `./install.sh "/Volumes/SWITCH/switch/wow"`.
+4. Everything is written straight onto the card: `WoW.nro` is patched (the original is kept as
+   `WoW.nro.classless-bak`), the patch archives go into `Data`, the addon into
+   `Interface/AddOns`, and the cache is cleared. Nothing has to be copied by hand.
+5. Put the card back in the Switch and start the game as usual.
+
+#### Android
+
+The Android client is the APK from the
+[dustins-client releases](https://github.com/DustinHendrickson/dustins-client/releases), with its
+game data in the `WoW335` folder on the phone. The installer runs on a PC and makes a patched copy
+of the APK and the files to copy onto the phone.
+
+1. On your PC, put the APK (`WoW-3.3.5a-Android-arm64.apk`) in a WoW folder next to a `Data`
+   folder: the 3.3.5a folder you copied `Data` to the phone from works.
+2. Run the installer on that folder. On Windows, drag the folder onto `install.bat` (or run
+   `install.bat "C:\path\to\that folder"` from a Command Prompt in `client-patch`). On a Mac or
+   Linux PC, run `./install.sh "/path/to/that folder"`.
+3. It writes `WoW-3.3.5a-Android-arm64-classless.apk` beside the APK and, at the end, lists the
+   files the phone needs. The APK itself is left alone. The copy is signed with a key the
+   installer makes once and keeps as `client-patch/android-signing-key.pem`: keep that file, so
+   later patched copies install over this one.
+4. On the phone, **the first time only**: uninstall World of Warcraft. Your `WoW335` folder (game
+   data, settings, add-ons) stays. Android won't install the patched app over one signed with
+   another key.
+5. Install the `-classless.apk`: copy it to the phone and open it, or from the PC run
+   `adb install -r "WoW-3.3.5a-Android-arm64-classless.apk"`.
+6. Copy the files the installer listed from the PC's WoW folder into `WoW335` on the phone, at the
+   same places:
+   - `Data/patch-<letter>.MPQ`
+   - `Data/<your locale>/patch-<your locale>-<letter>.MPQ`
+   - the `Interface/AddOns/ClasslessWildcard` folder
+7. Delete `WoW335/Cache` on the phone, if there is one.
+8. Start the game.
+
+#### After a server update
+
+Client and server must come from the same version of the module. After each server update, every
+player:
+
+1. Runs `update.bat` (or `./update.sh` on a Mac or Linux PC) in the `client-patch` folder. It
+   fetches the latest patch and addon into the `client-patch` and `client-addon` folders.
+2. Runs the installer again, exactly as above for their client. Android players install the new
+   `-classless.apk` and copy the listed files to the phone again.
+
+#### Undoing it
+
+Run the installer with `--uninstall` (for example `install.bat --uninstall`, or
+`./install.sh --uninstall`). It removes the patch archives and the addon and puts back the
+original program (`Wow.exe`, the Mac app, `WoW.nro`, or your own Windows build). For Android it
+removes the patched copy on the PC; on the phone, uninstall the app, install the realm's own APK
+again, and delete the copied files from `WoW335`.
+
+#### If something goes wrong
+
+- **A new item shows a question mark, or a ranged weapon says "Out of range":** close the game,
+  delete the `Cache` folder in the WoW folder (on Android, `WoW335/Cache`) and log in again.
+- **The creation screen says the interface is corrupt:** the program patch didn't take, usually
+  because the game was open. Close it completely and run the installer again.
+- **"moved code the Hero patch relies on":** this build of your client can't be patched until the
+  installer is updated for it. Run `update.bat` later, or ask on the realm's Discord. Nothing was
+  changed.
+- **Switch: "put the Wow.elf from the same build next to it":** copy the `Wow.elf` that came with
+  your `WoW.nro` into `/switch/wow` and run the installer again.
+- **Windows built from source: "has no Wow64.map beside it":** copy the `.map` from `bin\Win`
+  next to the program, or build the client again.
+- **Android: "App not installed" or "conflicts with an existing package":** uninstall World of
+  Warcraft on the phone first (your `WoW335` folder stays), then install the `-classless.apk`.
+
+More messages and their fixes are in
+[`client-patch/README.md`](client-patch/README.md#troubleshooting).
 
 #### When you build a new Mac, Switch, Android or Windows client
 
 Nothing to do for the patch. The first time a player installs onto a Mac, Switch, Android or
 Windows (built from source) build the installer has not seen, it works that build's patch out on
-their PC, checks it by running the patched code, and keeps it there for later installs. It takes a
-minute or two longer, once. A Windows build needs the `.map` its link writes beside each program in
-`bin/Win`; players who build the client themselves have it there.
+their PC, checks it by running the patched code, and keeps it there for later installs.
 
-For the Switch, give players the `WoW.nro` **and** the `Wow.elf` from the same build
-(`Tools/Switch/build.sh` writes both into `bin/Switch`): they copy both into `/switch/wow`. The
-`.nro` keeps no function names, and the installer needs them from the `.elf` to find its way
-around a new build. The Switch release zip needs the `.elf` in it too. The Android APK needs
-nothing extra: its game library names its own functions.
-
-Android players keep the APK in their PC's WoW folder beside `Data`. The installer writes
-`<apk>-classless.apk` beside it, signed with a key it keeps on that PC, and lists the files to
-copy into `WoW335` on the phone. The first time, they uninstall the realm's app before installing
-the patched one (their `WoW335` data stays).
+- **Switch:** give players `WoW.nro` **and** the `Wow.elf` from the same build
+  (`Tools/Switch/build.sh` writes both into `bin/Switch`), and put both in the release zip. The
+  `.nro` keeps no function names; the installer reads them from the `.elf`.
+- **Android:** the APK needs nothing extra: its game library names its own functions.
+- **Windows:** the build writes the `.map` files the installer needs into `bin\Win`.
 
 If a player's installer says the build "moved code the Hero patch relies on", the patch needs
-updating for that build before it can install; nothing on their side was changed.
-[`client-patch/MAINTAINERS.md`](client-patch/MAINTAINERS.md) has the details.
+updating for that build; [`client-patch/MAINTAINERS.md`](client-patch/MAINTAINERS.md) has the
+details.
 
 ### Playerbots
 
@@ -1009,6 +1158,51 @@ documented inline and prefixed `ClasslessWildcard.`. The common ones:
 
 Any spell or talent's rarity, cost, roll weight and availability can be overridden in the
 `cw_ability_override` and `cw_talent_override` world tables. Restart after editing.
+
+### Turning on Death Knight abilities from level 10
+
+`ClasslessWildcard.DeathKnight.EarlyLevels` is off by default. With it off, Death Knight abilities
+start at 55 as on any realm. To turn it on:
+
+1. **Update the module** in `modules/mod-classless-wildcard` (`git pull`), re-run CMake and rebuild
+   the worldserver.
+2. **Start the worldserver once.** The DB updater applies
+   `data/sql/db-world/cw_spells_low_ranks.sql`: the low ranks' spell rows, their rank chains and
+   the `cw_ability_low_ranks` table that ties them to the Death Knight's lines. To check it ran:
+
+   ```sql
+   SELECT COUNT(*) FROM acore_world.cw_ability_low_ranks;
+   ```
+
+   It should return 37. With no rows the option has nothing to teach, and the low ranks stay
+   unused.
+3. **Turn it on in your live config.** Open `classless_wildcard.conf` next to `worldserver.conf`
+   (the copy you edit, not the `.dist`) and set:
+
+   ```
+   ClasslessWildcard.DeathKnight.EarlyLevels = 1
+   ```
+
+   A config copied before this setting existed won't have the line: add it. It also needs
+   `ClasslessWildcard.IncludeDeathKnight = 1`, which is the default. Leave
+   `ClasslessWildcard.Runeforging.Grants` as it is: the runes follow the option by themselves.
+4. **Restart the worldserver.** The low ranks and the spread levels are put in place when the
+   worldserver starts, so `.reload config` isn't enough.
+5. **Every player updates and re-runs the client installer** (`update.bat`, then the installer
+   for their client; see [Client (every player)](#client-every-player)). The client patch adds the
+   low ranks to the game's spell data and lets a rune go on a weapon of any level. Without it the
+   low ranks have no name, icon or tooltip, can't be cast, and the runes refuse low-level weapons.
+
+What players get: Heroes see the low ranks and the spread Death Knight abilities in the library at
+their levels. Death Knight abilities a Hero already owns gain the ranks for their level, and the
+runes for their level are granted, at their next login or level-up. At 55 and up a Hero moves onto
+the Death Knight's own ranks, action bar included, and the addon numbers those Rank 10 and up. The
+spread starts from `StartHeroicPlayerLevel` in `worldserver.conf` (55 by default).
+
+**Decide before players level with it.** Turning it off again (back to `0` and a restart) stops
+teaching the low ranks, but Heroes keep the low ranks they already learned and the runes they were
+granted. Those low ranks still work, but they are no longer swapped for the Death Knight's ranks at
+55, so the spellbook can show both.
 
 ---
 

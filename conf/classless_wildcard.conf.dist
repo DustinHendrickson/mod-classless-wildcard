@@ -155,7 +155,11 @@ ClasslessWildcard.IncludeDeathKnight = 1
 #        on the same spread, and a rune takes a weapon of any level.
 #
 #        Off, Death Knight abilities and runes keep the Death Knight's levels.
-#        Needs IncludeDeathKnight = 1. Read at startup.
+#        Needs IncludeDeathKnight = 1 and the module's world SQL
+#        (cw_spells_low_ranks.sql, applied by the DB updater). Takes a
+#        worldserver restart, and every player re-running the client
+#        installer: the client patch carries the low ranks. README:
+#        "Turning on Death Knight abilities from level 10".
 #        Default: 0
 ClasslessWildcard.DeathKnight.EarlyLevels = 0
 
