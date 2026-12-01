@@ -5324,6 +5324,48 @@ function CW.ShownSpell(id)
     return shown
 end
 
+-- The stock ranks of a line with low ranks are numbered after them. The
+-- client's own text calls a Death Knight's first rank Rank 1, and the low
+-- ranks below it are Rank 1 to 9, so on a realm with the low ranks (the LR
+-- message comes only then) the spellbook and the tooltips add their count.
+function CW.RankText(id, text)
+    local shift = CW.rankShift and CW.rankShift[id]
+    if not shift or not text then return text end
+    local prefix, n = text:match("^(.-)(%d+)$")
+    return n and (prefix .. (tonumber(n) + shift)) or text
+end
+
+function CW.RelabelSpellButton(button)
+    if not (CW.rankShift and next(CW.rankShift)) or not button or not button.GetName then return end
+    local sub = _G[(button:GetName() or "") .. "SubSpellName"]
+    local slot = sub and SpellBook_GetSpellID and SpellBook_GetSpellID(button:GetID())
+    local link = slot and GetSpellLink(slot, SpellBookFrame.bookType)
+    local id = link and tonumber(link:match("spell:(%d+)"))
+    if id and CW.rankShift[id] then sub:SetText(CW.RankText(id, sub:GetText())) end
+end
+
+function CW.RelabelTooltipRank(tip)
+    if not (CW.rankShift and next(CW.rankShift)) or not tip or not tip.GetSpell then return end
+    local _, rank, id = tip:GetSpell()
+    if not id or not CW.rankShift[id] or not rank or rank == "" then return end
+    local name = tip:GetName()
+    for i = 1, 2 do
+        local fs = name and _G[name .. "TextRight" .. i]
+        if fs and fs:GetText() == rank then
+            fs:SetText(CW.RankText(id, rank))
+            return
+        end
+    end
+end
+
+-- text only: nothing secure reads a rank's font string
+if type(rawget(_G, "SpellButton_UpdateButton")) == "function" then
+    hooksecurefunc("SpellButton_UpdateButton", CW.RelabelSpellButton)
+end
+if GameTooltip and GameTooltip.HookScript then
+    GameTooltip:HookScript("OnTooltipSetSpell", CW.RelabelTooltipRank)
+end
+
 -- Out of reach only on a realm that holds purchases and rolls to a level; with
 -- RespectLevelRequirements off the server takes them at any level.
 function CW.AboveLevel(lvl, playerLevel)
@@ -10008,24 +10050,32 @@ local function HandleMessage(msg)
         RenderList()
 
     elseif kind == "LR" then
-        -- low ranks below a line: "line@stocklevel:spell@level,...;" pieces,
-        -- gathered until LRE so a half-sent table is never used
+        -- low ranks below a line: "line@stocklevel:spell@level,.../stock,...;"
+        -- pieces, gathered until LRE so a half-sent table is never used
         CW.lowRanksPending = CW.lowRanksPending or {}
         for piece in string.gmatch(p[2] or "", "([^;]+)") do
-            local line, stock, list = piece:match("^(%d+)@(%d+):(.+)$")
+            local line, stock, list, stockList = piece:match("^(%d+)@(%d+):([^/]+)/?(.*)$")
             if line then
-                local ranks = {}
+                local ranks, stockRanks = {}, {}
                 for spell, level in list:gmatch("(%d+)@(%d+)") do
                     tinsert(ranks, { tonumber(spell), tonumber(level) })
                 end
+                for spell in stockList:gmatch("(%d+)") do
+                    tinsert(stockRanks, tonumber(spell))
+                end
                 if #ranks > 0 then
-                    CW.lowRanksPending[tonumber(line)] = { stock = tonumber(stock), ranks = ranks }
+                    CW.lowRanksPending[tonumber(line)] = { stock = tonumber(stock), ranks = ranks,
+                                                           stockRanks = stockRanks }
                 end
             end
         end
     elseif kind == "LRE" then
         CW.lowRanks = CW.lowRanksPending or {}
         CW.lowRanksPending = nil
+        CW.rankShift = {}
+        for _, line in pairs(CW.lowRanks) do
+            for _, id in ipairs(line.stockRanks) do CW.rankShift[id] = #line.ranks end
+        end
     elseif kind == "RV" then
         -- a wildcard roll happened: refresh state (reroll charges/scrolls
         -- changed) and play the d20 reveal

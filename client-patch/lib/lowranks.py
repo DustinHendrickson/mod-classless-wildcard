@@ -1,16 +1,19 @@
 """The low ranks below the Death Knight abilities, in the player's own tables.
 
 data/sql/generators/gen_low_ranks.py writes low_ranks_manifest.json from the
-same run as the server's rows, and three things go into Spell.dbc from it:
+same run as the server's rows, and two things go into Spell.dbc from it:
 
   - one row per low rank: a clone of the row the manifest names as its base,
     a stock rank 1 or an elemental copy's rank 1 (which the elemental pass has
     appended by then), with the fields that differ. Its SkillLineAbility row
     files it in the Death Knight tab and names the rank that hides it;
-  - the stock ranks of those lines retitled Rank 10 and up, so the ranks read
-    straight through, Rank 1 to Rank 9 below them;
   - BaseLevel 1 on the rune spells on the Runeforging line, which asked for a
     weapon of level 40 or more. The server lowers the same column.
+
+The server teaches the low ranks only with ClasslessWildcard.DeathKnight.
+EarlyLevels on, which the installer cannot see, so the stock ranks keep their
+own text here; the addon numbers them after the low ranks on a realm that
+sends it the low ranks.
 """
 
 from __future__ import annotations
@@ -20,12 +23,11 @@ import json
 import os
 import struct
 
-from .elemental import (FLOAT_FIELDS, LOCALE_BLOCKS, SPELL_FIELDS, _add_string, _ids,
-                        _join, _split, append_skill_lines, append_spells)
+from .elemental import (FLOAT_FIELDS, SPELL_FIELDS, _ids, _join, _split,
+                        append_skill_lines, append_spells)
 
 SPELL = "DBFilesClient\\Spell.dbc"
 SKILLLINEABILITY = "DBFilesClient\\SkillLineAbility.dbc"
-RANK_BLOCK = LOCALE_BLOCKS[1]           # (first column, mask column) of the rank text
 
 
 class LowRanksError(Exception):
@@ -44,23 +46,6 @@ def load_manifest(path=None):
     if doc.get("version") != 1:
         raise LowRanksError("low_ranks_manifest.json is version %s, expected 1" % doc.get("version"))
     return doc
-
-
-def retitle(data: bytes, retitles):
-    """Set the rank text of existing rows, in every locale column.
-    Returns (bytes, changed)."""
-    count, fields, rec, records, strings = _split(data, SPELL_FIELDS, "Spell.dbc")
-    ids = _ids(records, rec, count)
-    changed = 0
-    for r in retitles:
-        row = ids.get(r["id"])
-        if row is None:
-            continue
-        off = _add_string(strings, r["rank_text"])
-        for col in range(*RANK_BLOCK):
-            struct.pack_into("<I", records, row * rec + col * 4, off)
-        changed += 1
-    return _join(count, fields, rec, records, strings), changed
 
 
 def edit_fields(data: bytes, edits):
@@ -93,11 +78,10 @@ def apply(files, payload: dict, manifest: dict, report: list):
 
     raw = payload[SPELL] if SPELL in payload else files.find(SPELL)[0]
     patched, added, missing = append_spells(raw, spells)
-    patched, retitled = retitle(patched, manifest.get("retitles", []))
     patched, edited = edit_fields(patched, manifest.get("level_edits", []))
     payload[SPELL] = patched
-    report.append("  Spell.dbc        %d low ranks appended, %d stock ranks renumbered after "
-                  "them, %d rune spells take a weapon of any level" % (added, retitled, edited))
+    report.append("  Spell.dbc        %d low ranks appended, %d rune spells take a weapon of any level"
+                  % (added, edited))
     if missing:
         report.append("  Spell.dbc        %d low rank(s) skipped, the rank they copy is not in this "
                       "client: %s" % (len(missing), ", ".join(str(m) for m in sorted(set(missing))[:8])))

@@ -1121,8 +1121,10 @@ def main(argv):
                     for i in range(after):
                         row = struct.unpack_from("<234I", payload[SPELL], 20 + i * rec)
                         ranks[row[0]] = (dbc.read_string(strings, row[153]), row[38])
-                    check("low ranks: the stock ranks read Rank 10 and up",
-                          all(ranks.get(r["id"], ("",))[0] == r["rank_text"] for r in low["retitles"]),
+                    # the server teaches them only with DeathKnight.EarlyLevels,
+                    # which no installer can see: the addon renumbers, not this
+                    check("low ranks: the stock ranks keep their own text",
+                          ranks.get(45477, ("",))[0] == "Rank 1",
                           "Icy Touch reads %r" % ranks.get(45477, ("?",))[0])
                     check("low ranks: the rune spells take a weapon of any level",
                           all(ranks.get(e["id"], ("", 0))[1] == 1 for e in low["level_edits"]))

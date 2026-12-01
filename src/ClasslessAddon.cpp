@@ -180,10 +180,13 @@ namespace
         SendState(player);
     }
 
-    // The low ranks under the Death Knight lines. Every panel names a line by
-    // its stock rank 1, and below that rank's level a Hero is taught the low
-    // ranks instead, so the addon shows the one they would get:
-    // "LR|line@stocklevel:spell@level,spell@level;..." pieces, then "LRE|".
+    // The low ranks under the Death Knight lines (DeathKnight.EarlyLevels).
+    // Every panel names a line by its stock rank 1, and below that rank's level
+    // a Hero is taught the low ranks instead, so the addon shows the one they
+    // would get; and the stock ranks, which the client calls Rank 1 and up, are
+    // numbered after the low ones in the spellbook and tooltips. Sent only when
+    // the low ranks are in play, so a realm without them shows stock text:
+    // "LR|line@stocklevel:spell@level,.../stock,stock,...;" pieces, then "LRE|".
     void SendLowRanks(Player* player)
     {
         std::string body = "LR|";
@@ -194,6 +197,8 @@ namespace
             std::string piece = Acore::StringFormat("{}@{}:", firstSpell, uint32(e.rankLevels[e.lowRanks]));
             for (uint8 i = 0; i < e.lowRanks; ++i)
                 piece += Acore::StringFormat("{}{}@{}", i ? "," : "", e.ranks[i], uint32(e.rankLevels[i]));
+            for (size_t i = e.lowRanks; i < e.ranks.size(); ++i)
+                piece += Acore::StringFormat("{}{}", i == e.lowRanks ? "/" : ",", e.ranks[i]);
             piece += ";";
             if (body.size() + piece.size() > MAX_BODY)
             {

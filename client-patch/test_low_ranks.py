@@ -141,18 +141,10 @@ def main(argv=None):
                 bad_sla.append(s["id"])
     check("each rank's row gives way to the next, the last to the stock rank 1, never handed out free",
           not bad_sla, "%s" % bad_sla[:4])
-    retitled = {r["id"]: r["rank_text"] for r in doc["retitles"]}
-    missing = []
-    chains = gen.stock_chains(os.path.join(gen.DEFAULT_CORE, "data", "sql", "base", "db_world"))
-    for line in gen.LINES:
-        for n, sp in enumerate(chains[line["first"]]):
-            if retitled.get(sp) != "Rank %d" % (len(gen.LEVELS) + n + 1):
-                missing.append(sp)
-    low_lines = {c[0]["line"] for c in by_first.values()}
-    for v in elem["variants"]:
-        if v["first"] in low_lines and retitled.get(v["id"]) != "Rank %d" % (len(gen.LEVELS) + v["rank"]):
-            missing.append(v["id"])
-    check("the stock ranks read Rank 10 and up, after the low ones", not missing, "%s" % missing[:4])
+    # The low ranks are taught only with DeathKnight.EarlyLevels on, which the
+    # installer cannot see, so the client patch must not renumber the stock
+    # ranks; the addon does that on a realm that sends it the low ranks.
+    check("the manifest leaves the stock ranks' text alone", "retitles" not in doc)
     check("the low ranks read Rank 1 to Rank 9",
           all(s["rank_text"] == "Rank %d" % s["rank"] for s in spells))
 
@@ -196,9 +188,8 @@ def main(argv=None):
         if cstr(strings, struct.unpack_from("<I", data, at + F["Rank"] * 4)[0]) != s["rank_text"]:
             wrong.append((s["id"], "rank text"))
     check("the rows read back as the manifest wrote them", not wrong, "%s" % wrong[:3])
-    misread = [r["id"] for r in doc["retitles"] if r["id"] in rows
-               and cstr(strings, struct.unpack_from("<I", data, rows[r["id"]] + F["Rank"] * 4)[0]) != r["rank_text"]]
-    check("the stock ranks read back renumbered", not misread, "%s" % misread[:4])
+    stock_text = cstr(strings, struct.unpack_from("<I", data, rows[45477] + F["Rank"] * 4)[0])
+    check("the stock ranks keep their own text (Icy Touch reads %r)" % stock_text, stock_text == "Rank 1")
     unedited = [e["id"] for e in doc["level_edits"]
                 if struct.unpack_from("<I", data, rows[e["id"]] + F["BaseLevel"] * 4)[0] != 1]
     check("the rune spells read back at BaseLevel 1", not unedited, "%s" % unedited[:4])

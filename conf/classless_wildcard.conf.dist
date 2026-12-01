@@ -139,6 +139,26 @@ ClasslessWildcard.ExemptAccountPrefixes = "rndbot"
 #        Default: 1
 ClasslessWildcard.IncludeDeathKnight = 1
 
+#    ClasslessWildcard.DeathKnight.EarlyLevels
+#        Let Heroes learn Death Knight abilities before level 55.
+#
+#        Every Death Knight rank starts at 55 with numbers made for 55. With
+#        this on, the nine abilities whose numbers depend on level (Plague
+#        Strike, Blood Strike, Icy Touch, Death Coil, Death Strike, Obliterate,
+#        Blood Boil, Death and Decay, Horn of Winter) and their elemental
+#        strikes have nine ranks of their own at levels 10 to 50, with numbers
+#        for those levels. A Hero is moved onto the Death Knight's ranks when
+#        they reach them, action bar included, and the addon numbers those
+#        Rank 10 and up. The other Death Knight abilities keep their order,
+#        spread from levels 55-80 over 10-80; Acherus Deathcharger stays at
+#        55 with the other class mounts. The runes in Runeforging.Grants come
+#        on the same spread, and a rune takes a weapon of any level.
+#
+#        Off, Death Knight abilities and runes keep the Death Knight's levels.
+#        Needs IncludeDeathKnight = 1. Read at startup.
+#        Default: 0
+ClasslessWildcard.DeathKnight.EarlyLevels = 0
+
 #    ClasslessWildcard.IncludeRacials
 #        Include racial spells in the library.
 #        Default: 0
@@ -710,19 +730,21 @@ ClasslessWildcard.Runeforging.Enable = 1
 
 #    ClasslessWildcard.Runeforging.Grants
 #        Comma-separated spell:level pairs, in the same form as Riding.Grants.
-#        The Death Knight trainer sells the runes from 55 to 72, and a Hero has
-#        the Death Knight's other abilities from level 10, so the default
-#        spreads them the same way: Razorice and Cinderglacier 10,
-#        Spellshattering and Spellbreaking 16, Lichbane 24, Swordshattering and
-#        Swordbreaking 32, Fallen Crusader 52, Stoneskin Gargoyle and Nerubian
-#        Carapace 58. A rune takes a weapon of any level.
+#        The default gives each rune at the level the Death Knight trainer
+#        sells it: Razorice and Cinderglacier 55, Spellshattering and
+#        Spellbreaking 57, Lichbane 60, Swordshattering and Swordbreaking 63,
+#        Fallen Crusader 70, Stoneskin Gargoyle and Nerubian Carapace 72.
+#
+#        With DeathKnight.EarlyLevels on, every level here from 55 up is
+#        spread the way the Death Knight abilities are, so the default comes at
+#        10, 16, 24, 32, 52 and 58 instead. Nothing here needs changing for it.
 #
 #        Runeforging itself (53428) is first in the list. It is the trade skill
 #        that opens the forge window, no trainer sells it, and without it none
 #        of the recipes can be cast at all.
-#        Default: "53428:10,53341:10,53343:10,53342:16,54447:16,53331:24,
-#                  53323:32,54446:32,53344:52,62158:58,70164:58"
-ClasslessWildcard.Runeforging.Grants = "53428:10,53341:10,53343:10,53342:16,54447:16,53331:24,53323:32,54446:32,53344:52,62158:58,70164:58"
+#        Default: "53428:55,53341:55,53343:55,53342:57,54447:57,53331:60,
+#                  53323:63,54446:63,53344:70,62158:72,70164:72"
+ClasslessWildcard.Runeforging.Grants = "53428:55,53341:55,53343:55,53342:57,54447:57,53331:60,53323:63,54446:63,53344:70,62158:72,70164:72"
 
 ########################################################################
 # 9  Class rules the module answers for a Hero

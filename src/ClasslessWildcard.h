@@ -535,6 +535,11 @@ namespace ClasslessWildcard
 
         // library filters
         bool   includeDeathKnight = true;
+        // Death Knight abilities from level 10: the low ranks under the lines
+        // with level-tied numbers (cw_ability_low_ranks), the rest spread from
+        // 55-80 over 10-80, the runes granted on the same spread and taking a
+        // weapon of any level. Off keeps the Death Knight's own levels.
+        bool   dkEarlyLevels = false;
         // A talent that teaches a spell the ability pool already carries
         // (Pyroblast, Mortal Strike, Mangle) leaves the Talents list; the
         // ability line stands in for it, and owning the ability meets any

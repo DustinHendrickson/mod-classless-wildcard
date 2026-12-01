@@ -713,6 +713,121 @@ every group's patched code running as the `Wow.exe` patch does and the stock
 code not; installs, reinstalls and both uninstall routes on copies of each (Mac
 `codesign` stubbed). Not checked: signing and play on a Mac, or play on a Switch.
 
+The client's source renamed `ClntObjMgrObjectPtr`'s mask type from `TypeMask`
+to `OBJECT_TYPE` in late October 2026, which changed its mangled name: the test
+takes either spelling. Before that fix the Mac release of 2026-10-30 (UUID
+`f059a64f...`) failed its first-install check on every player's PC; after it,
+108 checks pass. The Switch release of the same commit ships `WoW.nro` without
+`Wow.elf`, so a player's installer cannot work it out: the release needs both.
+The releases of 7e303296 (2026-12-01) were built on GitHub's runners: the
+Switch zip carries `Wow.elf` (96 checks); the Mac app, from a newer Xcode,
+keeps the glow bit after a full `ldr` and compares the relic slot the other way
+round (`cmp w20, w9`), so both sites gained a form (108 checks); the APK, 96.
+
+### The Android client — the same changes, in the APK's game library
+
+The Android client is an APK (package `org.wowdecomp.wow`) whose game is one
+shared library, `lib/arm64-v8a/libwow.so`, built from the same source by the
+NDK's clang. A player keeps the APK in their PC's WoW folder beside `Data`;
+the installer patches the library (`lib/armpatch.py`, keyed by its GNU build
+id) and writes `<apk>-classless.apk` beside the APK, which it leaves alone.
+`lib/androidapp.py` finds and patches the APK; `lib/apksign.py` rebuilds it
+(the library stored uncompressed at a 16 KiB-aligned offset, the old
+signature dropped) and signs it with APK Signature Scheme v2 (minSdk is 30)
+using the `cryptography` library, installed on demand. The key is made once
+per PC, `client-patch/android-signing-key.pem` (git-ignored): later copies
+signed with it install over the last one, while the first install must remove
+the realm's app (Android refuses another signer's update). The game data in
+`/sdcard/WoW335` is shared storage and survives that; the installer lists the
+files to copy into it.
+
+What differs from the Mac and Switch builds:
+
+- **symbols** — the library exports every function, so its `.dynsym` names
+  them all and no separate symbols file is needed.
+- **calls through the PLT** — calls to the library's own exported functions go
+  through PLT stubs (16,014 of them in build `9283d499...`), so a pattern's
+  `{sym:NAME}` matches the function or its stub (`AndroidBuild.symbol_regex`;
+  each stub is read back to check it loads its own GOT slot).
+- **cave room** — the code segment ends 0x590 bytes before its last page ends,
+  and the file goes straight on into the next segment's data, so there is no
+  free byte in the file. `lib/android.py`'s `grow()` puts a page of zeros
+  after the code segment's bytes, moves every later file offset in the program
+  and section headers along by it, and extends the code segment to the end of
+  its last page. No address changes. The patch's offsets are into the grown
+  file; the entry's `grow` says by how much, and `armpatch` grows a stock
+  library before checking or applying it.
+- **register allocation** — four sites have Android forms: the glow bit is kept
+  in `w22` (`glow_bit22`); the totem category is read after the stack guard is
+  set up, so a carried category leaves through the guard check after the bag
+  search call (`totem_guarded`); the power gate compares `w8` (the server's
+  value) with `w9` (the prediction), the other way round (`power_swapped`);
+  and the Face arrows keep the selection in `w21`/`w22`. The face-fits cave
+  reads `x25` there too, on the check after the loop, as on the Mac.
+- **the test** — `test_arm64_patch.py` maps the library's segments at base 0,
+  applies its relocations (RELATIVE, GLOB_DAT, JUMP_SLOT, ABS64) so calls
+  through the PLT and globals read through the GOT reach the right places,
+  answers calls into other libraries with 0, and points TPIDR_EL0 at a page
+  for the stack guard.
+
+Checked on Windows: the Android release of 2026-10-30 (build `9283d499...`):
+19 groups, 96 checks (the signature group is built in), each check failed by
+the stock run; breaking each Android cave, or loading the library without its
+relocations, fails the checks. The signed APK verifies with the SDK's
+`apksigner` and `zipalign`. Not checked: installing and playing on a phone.
+
+### dustins-client's own Windows build — the same changes, in x64
+
+`Wow64.exe` and `WowClient64.exe` (the same client with a crash logger) are
+built by each player from source with MSVC, so no two need match and nothing
+is shipped: every build is worked out on the player's PC, the first time the
+installer meets it (`gen_x64_patch.learn()`), checked by running the patched
+code (`test_x64_patch.py`), and kept in that PC's `x64_patch.local.json`
+(git-ignored), keyed by the link's timestamp and the image size.
+`lib/x64patch.py` applies it (backup `<name>.classless-bak`; a Windows program
+is not signed), `lib/pe.py` reads the program and the `.map` the link writes
+beside it with `/MAP` (WoW/Source's `Wow` target always had it; the client's
+`Tools/WowClient/CMakeLists.txt` now asks for it too). The map's timestamp
+must match the program's. `Wow32.exe` is not covered.
+
+Sites are found as on arm64, by a function's decorated name from the map and
+an exact run of capstone's instruction text; edits are written over whole
+instructions and padded with nops, and branches are encoded here in their
+32-bit form so a cave's size doesn't depend on where it lands. Every other
+instruction comes from keystone, which the installer installs on demand with
+capstone and unicorn (Windows wheels exist for all three, unlike keystone on
+Apple Silicon). Caves sit in `.text`'s file padding (0x1E4 bytes in build
+`6b0e02d6-c5a000`), and `.text`'s virtual size is raised over them (the
+`text-size` group), as exepatch does on `Wow.exe`. What differs:
+
+- **interface signatures** — the missing-.sig and wrong-size paths jump to the
+  digest step through a cave that first fills the slots the step's exit
+  restores `rsi` and `r14` from (only the accepted path saves them); the answer
+  is forced to 3. Without that cave a caller's callee-saved registers came back
+  as stack garbage while the answer still looked right.
+- **eye glow, feral tests** — the class or flag is an immediate byte in the
+  compare, changed in place (`imm8`), as on `Wow.exe`. MSVC keeps the
+  tooltip's feral line in `AddItemSpellStatLines` rather than inlining it.
+- **power sync** — health and power share one `cmp r8d, eax; jle`; the cave
+  keeps the guard for health (`edi` = -2) and for the bar's own pool.
+- **hunter pets** — `CanGainXP` and `GetPetPersonality` are rewritten in place
+  to read the pet's power type at `+0x47`, as on the other builds.
+- **class layout** — MSVC lays out `CGUnit_C` and `CGPlayer_C` differently from
+  clang: the predicted power array is at `+0x1820` + 4 x type (`+0x1818` on
+  arm64), the player's data pointer at `+0x1898` (`+0x1890`), and
+  `IsDeadOrGhost` is vtable slot `+0x250`. The test reads these out of the
+  instructions that use them.
+
+`test_x64_patch.py` maps the program at its image base, points every import
+slot at a stub that answers 0, runs each group's code stock and patched, and
+checks every whole-function run hands back `rbx`, `rbp`, `rdi`, `rsi` and
+`r12`–`r15` as it found them; it also checks the caves lie inside `.text`'s
+patched virtual size. Checked on Windows: `Wow64.exe` and `WowClient64.exe`
+built here at commit `5bf6d0d3`, 160 checks each; breaking each cave, the
+glow and feral bytes, the pet rewrite or the relic nop fails the checks. The
+patched `Wow64.exe` was started against a 3.3.5a `Data` folder: Windows loads
+it, it runs and exits cleanly. Not checked: logging in on it.
+
 ## Testing
 
 `test_skin_arrows.py` needs `pip install unicorn` and a client; it never writes
@@ -748,10 +863,14 @@ python3 test_elemental.py --dbc "B:/New folder/dbc"
 ranks from 10 to 50 under each line and each elemental copy of its strikes,
 numbers rising with level and staying below the stock rank 1, nothing changed
 but the level-tied values, each spellbook row giving way to the next and the
-last to the stock rank 1, the stock ranks renumbered Rank 10 and up, and the
+last to the stock rank 1, the stock ranks left with their own text, and the
 rune spells at BaseLevel 1. `lib/lowranks.py` is the install step; it runs after
 the elemental pass, because the low ranks of an elemental strike are clones of
-its appended rank 1.
+its appended rank 1. The server teaches the low ranks only with
+`ClasslessWildcard.DeathKnight.EarlyLevels` on, which an installer cannot see,
+so the rows ship either way and the stock ranks keep Rank 1 and up; the addon
+numbers them Rank 10 and up in the spellbook and tooltips when the server sends
+it the low ranks (the LR message).
 
 ```bash
 python3 test_low_ranks.py --dbc "B:/New folder/dbc"

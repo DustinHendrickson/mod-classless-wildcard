@@ -10,7 +10,7 @@
 -- bindings and of the stock ranks' spell power, and the module swaps a Hero
 -- onto the stock rank at the level it is learned.
 --
--- Generation: 6a75b7c89ea4 (the client manifest from the same run carries the same id)
+-- Generation: 1546d0fe071f (the client manifest from the same run carries the same id)
 
 CREATE TABLE IF NOT EXISTS `cw_ability_low_ranks` (
   `line_first_spell` INT UNSIGNED NOT NULL COMMENT 'rank 1 of the stock line (or its elemental copy)',
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS `cw_ability_low_ranks_meta` (
   `value` VARCHAR(64) NOT NULL,
   PRIMARY KEY (`key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Which generator run the low ranks came from';
-REPLACE INTO `cw_ability_low_ranks_meta` (`key`, `value`) VALUES ('generation', '6a75b7c89ea4');
+REPLACE INTO `cw_ability_low_ranks_meta` (`key`, `value`) VALUES ('generation', '1546d0fe071f');
 
 DELETE FROM `spell_dbc` WHERE `ID` BETWEEN 958000 AND 959151;
 DELETE FROM `skilllineability_dbc` WHERE `ID` BETWEEN 31000 AND 32151;

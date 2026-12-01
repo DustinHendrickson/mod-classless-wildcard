@@ -186,6 +186,7 @@ void ClasslessMgr::LoadConfig(bool /*reload*/)
     cfg.modeChoiceDeadline = sConfigMgr->GetOption<uint8>("ClasslessWildcard.ModeChoiceDeadline", 2);
 
     cfg.includeDeathKnight = sConfigMgr->GetOption<bool>("ClasslessWildcard.IncludeDeathKnight", true);
+    cfg.dkEarlyLevels = sConfigMgr->GetOption<bool>("ClasslessWildcard.DeathKnight.EarlyLevels", false);
     cfg.includeRacials = sConfigMgr->GetOption<bool>("ClasslessWildcard.IncludeRacials", false);
     cfg.includePassives = sConfigMgr->GetOption<bool>("ClasslessWildcard.IncludePassives", true);
     cfg.respectLevelReqs = sConfigMgr->GetOption<bool>("ClasslessWildcard.RespectLevelRequirements", true);
@@ -240,18 +241,17 @@ void ClasslessMgr::LoadConfig(bool /*reload*/)
     parseKit(sConfigMgr->GetOption<std::string>("ClasslessWildcard.Riding.Grants",
         "33388:20,33391:40,34090:60,54197:68,34091:70"), cfg.ridingGrants);
 
-    // Runeforging on the same terms. The Death Knight trainer sells the runes
-    // from 55 to 72 (Razorice and Cinderglacier 55, Spellshattering and
+    // Runeforging on the same terms, at the levels the Death Knight trainer
+    // sells each rune: Razorice and Cinderglacier 55, Spellshattering and
     // Spellbreaking 57, Lichbane 60, Swordshattering and Swordbreaking 63,
-    // Fallen Crusader 70, Stoneskin Gargoyle and Nerubian Carapace 72), and a
-    // Hero has the Death Knight's other abilities from 10, spread the same way
-    // (SpreadDeathKnightLevels): 10, 16, 24, 32, 52 and 58. Runeforging itself
-    // (53428) is on no trainer list at all -- a Death Knight gets it with the
-    // class.
+    // Fallen Crusader 70, Stoneskin Gargoyle and Nerubian Carapace 72. With
+    // DeathKnight.EarlyLevels on they are spread like the Death Knight's other
+    // abilities (DeathKnightLevel). Runeforging itself (53428) is on no
+    // trainer list at all -- a Death Knight gets it with the class, at 55.
     cfg.runeforgingEnable = sConfigMgr->GetOption<bool>("ClasslessWildcard.Runeforging.Enable", true);
     parseKit(sConfigMgr->GetOption<std::string>("ClasslessWildcard.Runeforging.Grants",
-        "53428:10,53341:10,53343:10,53342:16,54447:16,53331:24,53323:32,54446:32,"
-        "53344:52,62158:58,70164:58"), cfg.runeforgingGrants);
+        "53428:55,53341:55,53343:55,53342:57,54447:57,53331:60,53323:63,54446:63,"
+        "53344:70,62158:72,70164:72"), cfg.runeforgingGrants);
 
     cfg.teachProficiencies = sConfigMgr->GetOption<bool>("ClasslessWildcard.TeachProficiencies", true);
     cfg.armorWeight = sConfigMgr->GetOption<bool>("ClasslessWildcard.ArmorWeight.Enable", true);
@@ -1788,6 +1788,10 @@ void ClasslessMgr::LoadVariants()
 // Run after the variants are loaded, since those are lines too.
 void ClasslessMgr::LoadLowRanks()
 {
+    // DeathKnight.EarlyLevels, off by default. The low chains stay out of the
+    // pool either way (_lowRankSpells); off, nothing teaches them.
+    if (!cfg.dkEarlyLevels)
+        return;
     if (!WorldDatabase.Query("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
                              "AND TABLE_NAME = 'cw_ability_low_ranks'"))
         return;
@@ -1863,6 +1867,7 @@ void ClasslessMgr::LoadLowRanks()
 
 void ClasslessMgr::SpreadDeathKnightLevels()
 {
+    _dkSpreadFrom = _dkSpreadTo = _dkSpreadCap = 0;
     uint8 lowStart = 0;
     for (auto const& [firstSpell, e] : _abilities)
         if (e.lowRanks)
@@ -1875,6 +1880,9 @@ void ClasslessMgr::SpreadDeathKnightLevels()
     uint32 const cap = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
     if (from <= lowStart || cap <= from)
         return;
+    _dkSpreadFrom = from;
+    _dkSpreadTo = lowStart;
+    _dkSpreadCap = cap;
 
     uint32 const dkMask = 1u << (CLASS_DEATH_KNIGHT - 1);
     uint32 spread = 0;
@@ -1887,8 +1895,7 @@ void ClasslessMgr::SpreadDeathKnightLevels()
         if (SpellInfo const* info = sSpellMgr->GetSpellInfo(firstSpell); info && info->HasAura(SPELL_AURA_MOUNTED))
             continue;
         for (uint8& level : e.rankLevels)
-            if (level >= from)
-                level = uint8(lowStart + ((uint32(level) - from) * (cap - lowStart) + (cap - from) / 2) / (cap - from));
+            level = uint8(DeathKnightLevel(level));
         ++spread;
     }
     LOG_INFO("module.classless",
@@ -1896,8 +1903,18 @@ void ClasslessMgr::SpreadDeathKnightLevels()
              spread, from, cap, uint32(lowStart), cap);
 }
 
+uint32 ClasslessMgr::DeathKnightLevel(uint32 level) const
+{
+    if (!_dkSpreadTo || level < _dkSpreadFrom)
+        return level;
+    return _dkSpreadTo + ((level - _dkSpreadFrom) * (_dkSpreadCap - _dkSpreadTo)
+                          + (_dkSpreadCap - _dkSpreadFrom) / 2) / (_dkSpreadCap - _dkSpreadFrom);
+}
+
 void ClasslessMgr::OpenRuneforging()
 {
+    if (!cfg.dkEarlyLevels)
+        return;
     uint32 opened = 0;
     for (uint32 i = 0; i < sSkillLineAbilityStore.GetNumRows(); ++i)
     {
@@ -5629,10 +5646,12 @@ uint32 ClasslessMgr::GrantRuneforging(Player* player)
     if (GetState(player).exempt)
         return 0;   // bots forge by the normal rules
 
+    // DeathKnightLevel: with DeathKnight.EarlyLevels on, the runes come on the
+    // same spread as the Death Knight's other abilities
     uint32 const level = player->GetLevel();
     bool due = false;
     for (auto const& grant : cfg.runeforgingGrants)
-        if (level >= grant.second)
+        if (level >= DeathKnightLevel(grant.second))
         {
             due = true;
             break;
@@ -5650,7 +5669,7 @@ uint32 ClasslessMgr::GrantRuneforging(Player* player)
     uint32 taught = 0;
     for (auto const& [spellId, atLevel] : cfg.runeforgingGrants)
     {
-        if (level < atLevel || player->HasSpell(spellId))
+        if (level < DeathKnightLevel(atLevel) || player->HasSpell(spellId))
             continue;
         if (!sSpellMgr->GetSpellInfo(spellId))
         {

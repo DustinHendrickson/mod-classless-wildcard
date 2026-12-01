@@ -146,12 +146,15 @@ with your build on the right. Lock or reroll anything you own from the same wind
 - **Class passives come with their abilities.** Death Knight spells crit for double, Deep Freeze
   damages stun-immune targets, Flame Shock and Immolate can crit over time, Chaos Bolt goes
   through absorbs, and Victory Rush can be used after a kill worth experience or honor.
-- **Death Knight abilities from level 10.** Plague Strike, Blood Strike, Icy Touch, Death Coil,
-  Death Strike, Obliterate, Blood Boil, Death and Decay and Horn of Winter, and the elemental
-  strikes made from them, have nine ranks at levels 10 to 50 with numbers for their level. The
-  Death Knight's own ranks follow from 55 as Rank 10 and up, and the action bar moves with them.
-  The other Death Knight abilities keep their order, spread over levels 10 to 80. Acherus
-  Deathcharger stays at 55 with the other class mounts.
+- **Death Knight abilities from level 10, if the realm turns it on.** Off by default
+  (`ClasslessWildcard.DeathKnight.EarlyLevels = 1` turns it on, read at startup). With it on,
+  Plague Strike, Blood Strike, Icy Touch, Death Coil, Death Strike, Obliterate, Blood Boil, Death
+  and Decay and Horn of Winter, and the elemental strikes made from them, have nine ranks at
+  levels 10 to 50 with numbers for their level. The Death Knight's own ranks follow from 55 as
+  Rank 10 and up, and the action bar moves with them. The other Death Knight abilities keep their
+  order, spread over levels 10 to 80, and Acherus Deathcharger stays at 55 with the other class
+  mounts. The runes come on the same spread (see Granted for free) and take a weapon of any level.
+  That one line is all it takes: `Runeforging.Grants` follows it without being edited.
 - **Everything works together.** Any relic equips, shields work, Overpower, Revenge, Riposte and
   Counterattack all fire, feral attack power works in Cat and Bear form, and pets inherit your
   hit and expertise. Overpower opens for 5 seconds when your target dodges and uses no combo
@@ -234,19 +237,20 @@ These are never rolled or bought. Every Hero receives them at these levels:
 
 | Level | Riding                | Runeforging                                                   |
 | ----- | --------------------- | ------------------------------------------------------------- |
-| 10    |                       | Runeforging, Rune of Razorice, Rune of Cinderglacier          |
-| 16    |                       | Rune of Spellshattering, Rune of Spellbreaking                |
 | 20    | Apprentice Riding     |                                                               |
-| 24    |                       | Rune of Lichbane                                              |
-| 32    |                       | Rune of Swordshattering, Rune of Swordbreaking                |
 | 40    | Journeyman Riding     |                                                               |
-| 52    |                       | Rune of the Fallen Crusader                                   |
-| 58    |                       | Rune of the Stoneskin Gargoyle, Rune of the Nerubian Carapace |
-| 60    | Expert Riding         |                                                               |
+| 55    |                       | Runeforging, Rune of Razorice, Rune of Cinderglacier          |
+| 57    |                       | Rune of Spellshattering, Rune of Spellbreaking                |
+| 60    | Expert Riding         | Rune of Lichbane                                              |
+| 63    |                       | Rune of Swordshattering, Rune of Swordbreaking                |
 | 68    | Cold Weather Flying   |                                                               |
-| 70    | Artisan Riding        |                                                               |
+| 70    | Artisan Riding        | Rune of the Fallen Crusader                                   |
+| 72    |                       | Rune of the Stoneskin Gargoyle, Rune of the Nerubian Carapace |
 
-A rune takes a weapon of any level.
+With `DeathKnight.EarlyLevels` on, the runes come at 10 (Runeforging, Razorice, Cinderglacier),
+16 (Spellshattering, Spellbreaking), 24 (Lichbane), 32 (Swordshattering, Swordbreaking),
+52 (Fallen Crusader) and 58 (Stoneskin Gargoyle, Nerubian Carapace), and take a weapon of any
+level. Nothing in `Runeforging.Grants` needs changing for it.
 
 Vendor, drop, reputation and quest mounts and companion pets work as normal. The five class mounts
 (**Warhorse**, **Charger**, **Felsteed**, **Dreadsteed**, **Acherus Deathcharger**) are abilities,
@@ -831,9 +835,11 @@ spell and talent DBC tables). Most original values are backed up first and resto
 
 Give players the `client-patch` and `client-addon` folders. With WoW **closed**, they run
 `install.bat` on Windows or `./install.sh "/path/to/WoW"` on macOS and Linux. On a Mac the
-installer patches the realm's `World of Warcraft.app`, and for a Switch it patches `WoW.nro` on the
-SD card from a PC (both [wowdecomp](https://github.com/DustinHendrickson/wowdecomp) builds), the way
-it patches `Wow.exe`. See [`client-patch/README.md`](client-patch/README.md).
+installer patches the realm's `World of Warcraft.app`, for a Switch it patches `WoW.nro` on the
+SD card from a PC, for Android it writes a patched, signed copy of the realm's APK on the PC, and
+for a Windows client built from source it patches `Wow64.exe` and `WowClient64.exe` in `bin/Win`
+(all [dustins-client](https://github.com/DustinHendrickson/dustins-client) builds), the way it
+patches `Wow.exe`. See [`client-patch/README.md`](client-patch/README.md).
 
 After that, updates are two steps: `update.bat` (or `./update.sh`) fetches the latest
 patch and addon from this repository into those two folders, then `install.bat` installs
@@ -848,16 +854,24 @@ Client and server must come from the same version of the module. After a server 
 re-run the installer. If an item shows a question mark or a ranged weapon says "Out of range",
 delete the `Cache` folder in the WoW directory and log back in.
 
-#### When you build a new Mac or Switch client
+#### When you build a new Mac, Switch, Android or Windows client
 
-Nothing to do for the patch. The first time a player installs onto a Mac or Switch build the
-installer has not seen, it works that build's patch out on their PC, checks it by running the
-patched code, and keeps it there for later installs. It takes a minute or two longer, once.
+Nothing to do for the patch. The first time a player installs onto a Mac, Switch, Android or
+Windows (built from source) build the installer has not seen, it works that build's patch out on
+their PC, checks it by running the patched code, and keeps it there for later installs. It takes a
+minute or two longer, once. A Windows build needs the `.map` its link writes beside each program in
+`bin/Win`; players who build the client themselves have it there.
 
 For the Switch, give players the `WoW.nro` **and** the `Wow.elf` from the same build
 (`Tools/Switch/build.sh` writes both into `bin/Switch`): they copy both into `/switch/wow`. The
 `.nro` keeps no function names, and the installer needs them from the `.elf` to find its way
-around a new build.
+around a new build. The Switch release zip needs the `.elf` in it too. The Android APK needs
+nothing extra: its game library names its own functions.
+
+Android players keep the APK in their PC's WoW folder beside `Data`. The installer writes
+`<apk>-classless.apk` beside it, signed with a key it keeps on that PC, and lists the files to
+copy into `WoW335` on the phone. The first time, they uninstall the realm's app before installing
+the patched one (their `WoW335` data stays).
 
 If a player's installer says the build "moved code the Hero patch relies on", the patch needs
 updating for that build before it can install; nothing on their side was changed.
@@ -941,6 +955,7 @@ documented inline and prefixed `ClasslessWildcard.`. The common ones:
 | `Rebirth.LegacyAbilityEssence` / `LegacyTalentEssence` | `3` / `2` | Starting essence per rank, Classless |
 | **Pool** | | |
 | `IncludeDeathKnight` | `1` | Death Knight abilities, talents and runes |
+| `DeathKnight.EarlyLevels` | `0` | Death Knight abilities and runes from level 10, with low ranks |
 | `Forged.Enable` | `1` | The Hero line. Only turn off before anyone has one |
 | `Elemental.Enable` | `1` | Elemental variants |
 | `Elemental.RarityBump` | `1` | Rarity tiers above the base attack |

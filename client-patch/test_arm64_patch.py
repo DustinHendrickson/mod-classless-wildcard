@@ -36,13 +36,15 @@ from unicorn.arm64_const import (UC_ARM64_REG_X0, UC_ARM64_REG_X30, UC_ARM64_REG
                                  UC_ARM64_REG_PC, UC_ARM64_REG_D0)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lib import armpatch, nro  # noqa: E402
+from lib import android, armpatch, elf, nro  # noqa: E402
 import gen_arm64_patch  # noqa: E402
 from gen_arm64_patch import GenError, HEX  # noqa: E402
 
 FAILURES = []
 # FAKE holds functions the build reaches through a pointer the test writes
 HEAP, STACK, RETURN, FAKE = 0x300000000, 0x310000000, 0x320000000, 0x330000000
+# where an Android library's calls into other libraries land (they answer 0)
+EXTERN = 0x340000000
 X = [getattr(arm64_const, "UC_ARM64_REG_X%d" % i) for i in range(29)]
 IMM = r"(0x[0-9a-f]+|\d)"                           # capstone writes 0 to 9 in decimal
 
@@ -59,6 +61,7 @@ class Emu:
 
     def __init__(self, data, code):
         self.mu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+        externs = False
         if code.platform == "switch":
             # an NRO's segments sit at their own offsets, and its .bss follows
             image = nro.Nro(data)
@@ -66,6 +69,9 @@ class Emu:
             bss = struct.unpack_from("<I", data, 0x38)[0]
             self.mu.mem_map(0, (data_off + data_size + bss + 0x3FFF) & ~0x3FFF)
             self.mu.mem_write(0, data[:image.size])
+        elif code.platform == "android":
+            self._load_library(data)
+            externs = True
         else:
             for seg in code.image.segments:
                 if seg.name in ("__PAGEZERO", "__LINKEDIT"):
@@ -80,7 +86,38 @@ class Emu:
         self.heap = HEAP
         self.stubs = {}
         self.calls = []
+        if externs:
+            # a function another library defines answers 0; the stack guard
+            # reads its value from the thread pointer's page
+            self.stub(EXTERN, "another library's function")
+            self.mu.reg_write(arm64_const.UC_ARM64_REG_TPIDR_EL0, FAKE + 0x800)
         self.mu.hook_add(UC_HOOK_CODE, self._hook)
+
+    def _load_library(self, data):
+        """Map a shared library as the system's loader does, at base 0: its
+        loadable segments, then the relocations that fill its GOT and pointer
+        tables (calls to its own functions go through the GOT)."""
+        image = elf.Elf(data)
+        ranges = []
+        for vaddr, memsz, _offset, _filesz in image.loads:
+            start, end = vaddr & ~0xFFF, (vaddr + memsz + 0xFFF) & ~0xFFF
+            if ranges and start <= ranges[-1][1]:
+                ranges[-1][1] = max(ranges[-1][1], end)
+            else:
+                ranges.append([start, end])
+        for start, end in ranges:
+            self.mu.mem_map(start, end - start)
+        for vaddr, _memsz, offset, filesz in image.loads:
+            self.mu.mem_write(vaddr, data[offset:offset + filesz])
+        self.mu.mem_map(EXTERN, 0x1000)
+        for where, kind, _name, value, addend in image.relocations():
+            if kind == elf.R_AARCH64_RELATIVE:
+                target = addend
+            elif kind in (elf.R_AARCH64_GLOB_DAT, elf.R_AARCH64_JUMP_SLOT, elf.R_AARCH64_ABS64):
+                target = value + addend if value is not None else EXTERN
+            else:
+                continue
+            self.mu.mem_write(where, struct.pack("<Q", target & 0xFFFFFFFFFFFFFFFF))
 
     def alloc(self, size, fill=b""):
         at = self.heap
@@ -129,7 +166,7 @@ class Emu:
 
 def build_pair(path):
     exe = armpatch.app_executable(path) if os.path.isdir(path) else path
-    data = open(exe, "rb").read()
+    data = armpatch.read_program(exe)
     stock, build = armpatch.patched_bytes(data, patched=False)
     patched, _ = armpatch.patched_bytes(data, patched=True)
     return stock, patched, build
@@ -142,6 +179,12 @@ def listing(stock, path, elf_path):
         folder = os.path.dirname(os.path.abspath(path))
         elf_path = next((os.path.join(folder, n) for n in os.listdir(folder) if n.lower() == "wow.elf"), None)
     with tempfile.TemporaryDirectory() as tmp:
+        if android.is_library(stock):
+            # grown already (armpatch.patched_bytes)
+            copy = os.path.join(tmp, "libwow.so")
+            with open(copy, "wb") as handle:
+                handle.write(stock)
+            return gen_arm64_patch.AndroidBuild(copy, grown=True)
         copy = os.path.join(tmp, "WoW.nro" if nro.is_nro(stock) else "World of Warcraft")
         with open(copy, "wb") as handle:
             handle.write(stock)
@@ -221,7 +264,11 @@ def run(path, elf_path=None):
         return obj, data
 
     active_player = sym("__Z25ClntObjMgrGetActivePlayerv")
-    object_ptr = sym("__Z19ClntObjMgrObjectPtr7WOWGUID8TypeMaskPKci")
+    # The client's source renamed the mask's type from TypeMask to OBJECT_TYPE (builds from late October 2026 on).
+    try:
+        object_ptr = sym("__Z19ClntObjMgrObjectPtr7WOWGUID11OBJECT_TYPEPKci")
+    except GenError:
+        object_ptr = sym("__Z19ClntObjMgrObjectPtr7WOWGUID8TypeMaskPKci")
 
     # --- combo points: GetComboPoints("player") ----------------------------
     print("\n== combo points")
@@ -350,7 +397,9 @@ def run(path, elf_path=None):
 
     # --- the relic slot: CGItem_C::CanGoInSlot, slot 17 -----------------------
     print("\n== the ranged slot")
-    relic = next(form[0] for name, _t, forms in gen_arm64_patch.SITES if name == "relic" for form in forms)
+    # the form this build has
+    relic = next(form[0] for name, _t, forms in gen_arm64_patch.SITES if name == "relic" for form in forms
+                 if len(code.match(form[0].symbol, form[0].pattern, {})) == 1)
     # from the site's own run: cmp x8, #0x1c ... b.ne refused; the slot's bit
     # is then w0, and the next b leaves for the shared exit
     addrs, (refused,) = found(code, relic.symbol, relic.pattern)

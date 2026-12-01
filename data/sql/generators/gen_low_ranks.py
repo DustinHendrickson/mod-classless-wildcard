@@ -31,8 +31,11 @@ rank at each level) as a ratio to the stock rank's own level; Horn of Winter
 off Strength of Earth, the game's own Strength and Agility buff, which it
 matches exactly at 65.
 
-The ranks read Rank 1 to Rank 9 and the stock ranks after them, Rank 10 and
-up: the client patch retitles the stock rows (manifest `retitles`).
+All of it is behind ClasslessWildcard.DeathKnight.EarlyLevels, off by default:
+the rows ship either way, and nothing teaches them while it is off. So the
+client patch leaves the stock ranks' text alone. The ranks read Rank 1 to Rank
+9, and on a realm with the option on the addon numbers the stock ones after
+them, Rank 10 and up (the server's LR message tells it which).
 
 Runeforging rides along. Its rune spells refuse a weapon below level 40
 (Spell.dbc BaseLevel 40, Spell::CheckItems), which a Hero who has Runeforging
@@ -45,8 +48,8 @@ Writes, from one source:
                                                  spell_ranks, spell_script_names,
                                                  spell_bonus_data, cw_ability_low_ranks
     ../../../client-patch/low_ranks_manifest.json
-                                                 the rows the installer appends,
-                                                 the retitles and the level edits
+                                                 the rows the installer appends
+                                                 and the level edits
 
 Run:  python3 gen_low_ranks.py [--dbc DIR] [--core DIR]
 """
@@ -335,7 +338,7 @@ def main(argv=None):
         ranks.sort(key=lambda v: v["rank"])
         by_base[(ranks[0]["base"], ranks[0]["element"])] = ranks
 
-    spells, lines, retitles = [], [], []
+    spells, lines = [], []
     for i, line in enumerate(LINES):
         first = line["first"]
         stock_chain = chains.get(first)
@@ -351,8 +354,6 @@ def main(argv=None):
                              if k not in range(136, 204) and v != stock[k]})
         spells.extend(low)
         lines.append((first, low[0]["id"]))
-        for n, sp in enumerate(stock_chain):
-            retitles.append(dict(id=sp, rank_text="Rank %d" % (len(LEVELS) + n + 1)))
 
         # the elemental copies of this line, rebuilt from each low rank
         base_name = stock[F["SpellName"]]
@@ -390,8 +391,6 @@ def main(argv=None):
                                           if kk not in range(136, 204) and vv != r1_values[kk]}))
             spells.extend(built)
             lines.append((r1["first"], block))
-            for sr in stock_ranks:
-                retitles.append(dict(id=sr["id"], rank_text="Rank %d" % (len(LEVELS) + sr["rank"])))
 
     # the rune spells on the Runeforging line, and what they ask of a weapon
     runeforge = []
@@ -420,13 +419,13 @@ def main(argv=None):
                 bonus_rows.append((sp["id"],) + stock_bonus_row[:4]
                                   + ("%s (low rank %d)" % (stock_bonus_row[4], sp["rank"]),))
 
-    gen = generation_id(spells, retitles, runeforge)
+    gen = generation_id(spells, runeforge)
     write_sql(args.out_sql, spells, lines, script_rows, bonus_rows, gen)
-    write_manifest(args.out_manifest, spells, retitles, runeforge, gen)
+    write_manifest(args.out_manifest, spells, runeforge, gen)
     print("wrote %s" % os.path.normpath(args.out_sql))
     print("wrote %s" % os.path.normpath(args.out_manifest))
-    print("  generation %s: %d rows on %d chains, %d stock ranks retitled, %d rune spells opened"
-          % (gen, len(spells), len(lines), len(retitles), len(runeforge)))
+    print("  generation %s: %d rows on %d chains, %d rune spells opened"
+          % (gen, len(spells), len(lines), len(runeforge)))
     for line in LINES:
         rows = [s for s in spells if s["first"] == SPELL_BASE + LINES.index(line) * PER_LINE]
         e = line["slots"][0]
@@ -435,12 +434,12 @@ def main(argv=None):
     return 0
 
 
-def generation_id(spells, retitles, runeforge):
+def generation_id(spells, runeforge):
     h = hashlib.sha1()
     h.update(json.dumps([[s["id"], s["values"], s["sla"], s["name"], s["rank_text"],
                           s["description"], s["tooltip"]] for s in spells],
                         sort_keys=True, default=str).encode("utf-8"))
-    h.update(json.dumps([retitles, runeforge], sort_keys=True).encode("utf-8"))
+    h.update(json.dumps(runeforge, sort_keys=True).encode("utf-8"))
     return h.hexdigest()[:12]
 
 
@@ -524,15 +523,17 @@ def write_sql(path, spells, lines, script_rows, bonus_rows, gen):
     io.open(path, "w", encoding="utf-8", newline="\n").write("\n".join(L))
 
 
-def write_manifest(path, spells, retitles, runeforge, gen):
+def write_manifest(path, spells, runeforge, gen):
     out = dict(version=1, generation=gen, spell_block=[SPELL_BASE, SPELL_BLOCK_END],
                spells=[dict(id=s["id"], first=s["first"], line=s["line"], base=s["client_base"],
                             level=s["level"], rank=s["rank"], name=s["name"], rank_text=s["rank_text"],
                             description=s["description"], tooltip=s["tooltip"],
                             fields={str(k): v for k, v in s["fields"].items()}, sla=s["sla"])
                        for s in spells],
-               retitles=retitles,
-               # BaseLevel (38) to 1: the rune spells take a weapon of any level
+               # BaseLevel (38) to 1: the rune spells take a weapon of any level.
+               # The client lets a cast through that the server refuses when
+               # the option is off, which costs nothing; the other way round
+               # the server would allow a forge the client never sent.
                level_edits=[dict(id=sid, fields={str(F["BaseLevel"]): 1}) for sid in runeforge])
     json.dump(out, io.open(path, "w", encoding="utf-8", newline="\n"), indent=1)
 

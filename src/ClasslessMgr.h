@@ -516,6 +516,9 @@ private:
     // their order but are spread from the Death Knight's levels (heroic start
     // level to the cap) over the low ranks' (their first level to the cap).
     void SpreadDeathKnightLevels();
+    // A Death Knight level on that spread; the level itself when the low
+    // ranks are not in play. The rune grants are timed by it.
+    uint32 DeathKnightLevel(uint32 level) const;
     // The rune spells on the Runeforging line ask for a weapon of level 40 or
     // more (BaseLevel, Spell::CheckItems); a Hero can have Runeforging long
     // before that. The client patch lowers the same column.
@@ -659,6 +662,11 @@ private:
     // every spell of the low chains in cw_ability_low_ranks, which the
     // SkillLineAbility pass leaves to LoadLowRanks
     std::unordered_set<uint32> _lowRankSpells;
+    // the spread SpreadDeathKnightLevels applied: Death Knight levels from
+    // _dkSpreadFrom to _dkSpreadCap over _dkSpreadTo to the cap (0: none)
+    uint32 _dkSpreadFrom = 0;
+    uint32 _dkSpreadTo = 0;
+    uint32 _dkSpreadCap = 0;
     // form/stance spell (any rank) -> the basic spells that come with it
     std::unordered_map<uint32, std::vector<uint32>> _formKits;
     // the totem items FreeTotemItems made destroyable, re-sent at login

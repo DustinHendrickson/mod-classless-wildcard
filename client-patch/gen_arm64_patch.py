@@ -45,11 +45,12 @@ import os
 import plistlib
 import re
 import sys
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from lib import armpatch, elf, exepatch, macho, nro  # noqa: E402
+from lib import android, armpatch, elf, exepatch, macho, nro  # noqa: E402
 from lib.framexml import HERO_RGB  # noqa: E402
 
 FILL_FIRST_ID = exepatch.FILL_FIRST_ID
@@ -156,6 +157,17 @@ CAVES = {
     # 1 MB, so the cave is entered and left with plain branches.
     "power": "cmp w9, w8; b.gt power_take; ldr x10, [x19, #0x160]; ldrb w10, [x10, #0x47]; "
              "cmp w10, w20; b.ne power_take; b {g0}; power_take: b {end}",
+    # Android (the NDK's clang): the glow bit is kept in w22
+    "glow_bit22": "mov w9, #0x14; tst w8, w9; cset w22, ne; b {next}",
+    # Android: the category record is read after the stack guard is set up, so
+    # a carried category leaves through the guard check after the bag search
+    # call ({end}) with w0 = 1, instead of returning straight away
+    "totem_guarded": "ldp w1, w9, [x8, #0x10]; cmp w1, #2; b.ne totem_search; mov w0, #1; b {end}; "
+                     "totem_search: b {next}",
+    # Android: the same gate with the comparison's operands the other way
+    # round (w8 the server's value, w9 the prediction)
+    "power_swapped": "cmp w8, w9; b.gt power_swapped_take; ldr x10, [x19, #0x160]; ldrb w10, [x10, #0x47]; "
+                     "cmp w10, w20; b.ne power_swapped_take; b {g0}; power_swapped_take: b {end}",
 }
 
 _PALADIN = exepatch.HERO_COLOR[0][1].replace(" ", "")
@@ -171,9 +183,9 @@ NUM_COLORS = "{sym:__Z21ComponentGetNumColorsP7st_raceii20COMPONENT_VARIATIONSi}
 FLAGS_MATCH = "{sym:__Z19ComponentFlagsMatchj19COMPONENT_SELECTION}"
 
 
-def _fits(symbol):
+def _fits(symbol, selection=r"[wx]20"):
     return Code(symbol, [r"cbz x25, #" + HEX, r"mov x24, x0", r"ldr w0, \[x25, #0x28\]",
-                         r"mov [wx]1, [wx]20", r"bl #" + FLAGS_MATCH],
+                         r"mov [wx]1, " + selection, r"bl #" + FLAGS_MATCH],
                 (2, 1, "bl {cave:face_fits}"), cave="face_fits")
 
 
@@ -201,6 +213,14 @@ SITES = [
         [Code("__ZN19CCharacterComponent14GeosRenderPrepEv",
               [r"ldrb w8, \[x0, #0x28\]", r"ubfx w21, w8, #2, #1", r"b #" + HEX],
               (1, 1, "b {cave:glow_bit}"), cave="glow_bit")],
+        # Android
+        [Code("__ZN19CCharacterComponent14GeosRenderPrepEv",
+              [r"ldrb w8, \[x0, #0x28\]", r"ubfx w22, w8, #2, #1", r"b #" + HEX],
+              (1, 1, "b {cave:glow_bit22}"), cave="glow_bit22")],
+        # the Mac, from a newer Xcode (GitHub's macOS runners, late 2026)
+        [Code("__ZN19CCharacterComponent14GeosRenderPrepEv",
+              [r"ldr w8, \[x0, #0x28\]", r"ubfx w21, w8, #2, #1", r"b #" + HEX],
+              (1, 1, "b {cave:glow_bit}"), cave="glow_bit")],
     ]),
     ("face-arrow", ("FACE_ARROW",), [
         [Code(symbol, [r"mov x4, x21", r"bl #" + NUM_COLORS, r"cmp w0, #1$"],
@@ -209,10 +229,21 @@ SITES = [
         [Code(symbol, [r"mov w4, w21", r"ldp w1, w2, \[x19, #0x20\]", r"bl #" + NUM_COLORS, r"cmp w0, #1$"],
               (2, 1, "bl {cave:face_count}"), cave="face_count")
          for symbol in (NEXT_FACE, PREV_FACE)] + [_fits(NEXT_FACE), _fits(PREV_FACE)],
+        # Android: the selection is kept in w21 (next) or w22 (previous), and
+        # the calls reach their functions through the PLT (AndroidBuild
+        # matches either address)
+        [Code(symbol, [r"mov w4, w20", r"bl #" + NUM_COLORS, r"cmp w0, #1$"],
+              (1, 1, "bl {cave:face_count}"), cave="face_count")
+         for symbol in (NEXT_FACE, PREV_FACE)] + [_fits(NEXT_FACE, "w2[12]"), _fits(PREV_FACE, "w2[12]")],
     ]),
     ("totem", ("TOTEM_TOOL",), [
         [Code("__ZN7CGBag_C17FindTotemCategoryEij", [r"cbz x8, #" + HEX, r"sub sp, sp, #0x20"],
               (1, 1, "b {cave:totem}"), cave="totem")],
+        # Android: the record is read after the stack guard is set up
+        [Code("__ZN7CGBag_C17FindTotemCategoryEij",
+              [r"cbz x8, #" + HEX, r"ldp w1, w9, \[x8, #0x10\]", r"mov w4, w2", r"add x2, sp, #4",
+               r"mov w3, #1$", r"str w9, \[sp, #4\]", r"bl #" + HEX],
+              (1, 1, "b {cave:totem_guarded}"), cave="totem_guarded")],
     ]),
     ("rune", ("RUNE",), [
         [Code("__ZN8CGUnit_C12DoPowerRegenEj",
@@ -274,11 +305,18 @@ SITES = [
     ("relic", ("CLASS_GATES", 11), [
         [Code("__ZN8CGItem_C11CanGoInSlotEiji",
               [r"cmp x8, #0x1c", r"cset w9, eq", r"cmp w9, w20", r"b\.ne #" + HEX], (3, 1, "nop"))],
+        # the Mac, from a newer Xcode: the comparison the other way round
+        [Code("__ZN8CGItem_C11CanGoInSlotEiji",
+              [r"cmp x8, #0x1c", r"cset w9, eq", r"cmp w20, w9", r"b\.ne #" + HEX], (3, 1, "nop"))],
     ]),
     ("power-sync", ("CLASS_GATES", 12), [
         [Code("__Z22UnitPowerUpdateHandler7WOWGUIDjjPKvPv",
               [r"ldr w8, \[x8, #0x1818\]", r"cmp w9, w8", r"b\.le #" + HEX],
               (1, 1, "b {cave:power}"), cave="power")],
+        # Android: the prediction is loaded into w9 and compared the other way round
+        [Code("__Z22UnitPowerUpdateHandler7WOWGUIDjjPKvPv",
+              [r"ldr w9, \[x9, #0x1818\]", r"cmp w8, w9", r"b\.le #" + HEX],
+              (1, 1, "b {cave:power_swapped}"), cave="power_swapped")],
     ]),
     ("class-color", ("HERO_COLOR",), [
         # s_classColors is copied out of this constant at startup
@@ -422,19 +460,25 @@ class Build:
         return [(ins.address, ("%s %s" % (ins.mnemonic, ins.op_str)).strip())
                 for ins in self.cs.disasm(self.data[base:base + end - start], start)]
 
-    def subst(self, text, values):
+    def subst(self, text, values, regex=False):
         def one(match):
             key = match.group(1)
             if key.startswith("sym:"):
-                return "0x%x" % (values[key] if key in values else self.symbol(key[4:]))
+                if key in values:
+                    return "0x%x" % values[key]
+                return self.symbol_regex(key[4:]) if regex else "0x%x" % self.symbol(key[4:])
             if key not in values:
                 raise GenError("nothing named {%s} here" % key)
             return "0x%x" % values[key]
         return re.sub(r"\{([^}]+)\}", one, text)
 
+    def symbol_regex(self, name):
+        """What a pattern's {sym:NAME} matches: the symbol's address."""
+        return "0x%x" % self.symbol(name)
+
     def match(self, symbol, pattern, values):
         listing = self.function(symbol)
-        regexes = [re.compile(self.subst(p, values)) for p in pattern]
+        regexes = [re.compile(self.subst(p, values, regex=True)) for p in pattern]
         hits = []
         for i in range(len(listing) - len(regexes) + 1):
             groups = []
@@ -531,14 +575,90 @@ class SwitchBuild(Build):
         return (self.code_used + 15) & ~15, self.image.code_end()
 
 
+class AndroidBuild(Build):
+    """libwow.so, the game in the Android APK: its dynamic symbol table names
+    every function. The patch is worked out on the library as lib/android.py
+    grows it (a page of cave room after the code); `grown` says the bytes
+    given are grown already."""
+
+    platform = "android"
+
+    def __init__(self, path, grown=False):
+        if zipfile.is_zipfile(path):
+            data = android.read_library(path)
+        else:
+            with open(path, "rb") as handle:
+                data = handle.read()
+        if not android.is_library(data):
+            raise GenError("%s is not an arm64 shared library" % path)
+        if grown:
+            # read only (test_arm64_patch.py): no patch is worked out from it
+            self.grow = self.cave_start = self.cave_end = None
+        else:
+            data, self.cave_start, room, self.grow = android.grow(data)
+            self.cave_end = self.cave_start + room
+        super().__init__(data)
+        self.image = elf.Elf(data)
+        self.key = self.image.build_id()
+        if not self.key:
+            raise GenError("%s has no build id" % path)
+        self.names, self.sizes = {}, {}
+        for addr, size, name in self.image.symbols((elf.SHT_SYMTAB, elf.SHT_DYNSYM)):
+            self.names.setdefault(name, addr)
+            self.sizes.setdefault(addr, size)
+        self.plt = self.image.plt_stubs()
+        self.label = "libwow.so (Android) build %s" % self.key[:8]
+
+    def plt_stub(self, name):
+        """The PLT stub a call to `name` goes through, or None. The stub is
+        read back to check it loads its own symbol's GOT slot."""
+        entry = self.plt.get(name) or (self.plt.get(name[1:]) if name.startswith("_") else None)
+        if not entry:
+            return None
+        stub, slot = entry
+        off = self.file_offset(stub)
+        text = ["%s %s" % (i.mnemonic, i.op_str) for i in self.cs.disasm(self.data[off:off + 16], stub)]
+        page = re.fullmatch(r"adrp x16, #(0x[0-9a-f]+)", text[0]) if len(text) == 4 else None
+        disp = re.fullmatch(r"ldr x17, \[x16, #(0x[0-9a-f]+)\]", text[1]) if page else None
+        if disp and text[3] == "br x17" and int(page.group(1), 16) + int(disp.group(1), 16) == slot:
+            return stub
+        raise GenError("the PLT stub for %s is not laid out as expected" % name)
+
+    def symbol_regex(self, name):
+        stub = self.plt_stub(name)
+        address = "0x%x" % self.symbol(name)
+        return "(?:%s|0x%x)" % (address, stub) if stub else address
+
+    def function_end(self, start):
+        return start + (self.sizes.get(start) or 0x10000)
+
+    def file_offset(self, addr):
+        for vaddr, _memsz, offset, filesz in self.image.loads:
+            if vaddr <= addr < vaddr + filesz:
+                return offset + addr - vaddr
+        raise GenError("address %#x is in no segment of the file" % addr)
+
+    def address(self, offset):
+        for vaddr, _memsz, seg_off, filesz in self.image.loads:
+            if seg_off <= offset < seg_off + filesz:
+                return vaddr + offset - seg_off
+        raise GenError("file offset %#x is in no segment" % offset)
+
+    def cave_space(self):
+        return self.cave_start, self.cave_end
+
+
 def load(path, elf_path=None):
-    """The build at `path`: an app, a Mach-O executable or an NRO."""
+    """The build at `path`: an app, a Mach-O executable, an NRO, or an
+    Android APK or its libwow.so."""
     if os.path.isdir(path):
         return MacBuild(path)
     with open(path, "rb") as handle:
         head = handle.read(0x80)
     if nro.is_nro(head):
         return SwitchBuild(path, elf_path)
+    if android.is_library(head) or (head[:2] == b"PK" and android.is_game_apk(path)):
+        return AndroidBuild(path)
     return MacBuild(path)
 
 
@@ -653,7 +773,7 @@ def generate(build):
     for (_a0, a1, n0), (b0, _b1, n1) in zip(claimed, claimed[1:]):
         if a1 > b0:
             raise GenError("%s and %s overlap" % (n0, n1))
-    return {
+    entry = {
         "platform": build.platform,
         "key": build.key,
         "label": build.label,
@@ -662,6 +782,11 @@ def generate(build):
         "caves": {k: "%#x" % v for k, v in sorted(caves.items())},
         "groups": groups,
     }
+    # an Android library's offsets are into the file as lib/android.py grows
+    # it: how far, so the installer can tell the stock file from the grown one
+    if getattr(build, "grow", None):
+        entry["grow"] = build.grow
+    return entry
 
 
 def learn(path, elf_path=None):

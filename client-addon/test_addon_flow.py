@@ -1168,10 +1168,38 @@ def test_level_rule(h):
 def test_low_rank_tooltips(h):
     print("--- Death Knight low ranks: a line's tooltip is the rank the Hero would be taught")
     CW = h.CW
-    # Icy Touch: stock rank 1 at 55, low ranks at 10, 15, 20, 25
-    h.recv("LR|45477@55:958256@10,958257@15,958258@20,958259@25;")
+    # Icy Touch: stock rank 1 at 55, low ranks at 10, 15, 20, 25, stock ranks 45477 and 49896
+    h.recv("LR|45477@55:958256@10,958257@15,958258@20,958259@25/45477,49896;")
     h.check(CW.ShownSpell(45477) == 45477, "nothing changes until the table is complete (LRE)")
+    h.check(CW.RankText(45477, "Rank 1") == "Rank 1", "and no rank is renumbered before it either")
     h.recv("LRE|")
+
+    # the stock ranks are numbered after the four low ones, in tooltips too
+    h.check(CW.RankText(45477, "Rank 1") == "Rank 5" and CW.RankText(49896, "Rank 2") == "Rank 6",
+            "the stock ranks read Rank 5 and 6 (%s, %s)" % (CW.RankText(45477, "Rank 1"),
+                                                         CW.RankText(49896, "Rank 2")))
+    h.check(CW.RankText(133, "Rank 1") == "Rank 1", "another line's ranks are left alone")
+    h.rt.execute(
+        "FakeTipTextRight1 = { t = 'Rank 1', GetText = function(s) return s.t end,"
+        " SetText = function(s, v) s.t = v end }\n"
+        "FakeTip = { GetName = function() return 'FakeTip' end,"
+        " GetSpell = function() return 'Icy Touch', 'Rank 1', 45477 end }")
+    CW.RelabelTooltipRank(h.g.FakeTip)
+    h.check(str(h.rt.eval("FakeTipTextRight1.t")) == "Rank 5",
+            "a spell tooltip's rank line is renumbered (%s)" % h.rt.eval("FakeTipTextRight1.t"))
+    # and the spellbook's rank line, as SpellButton_UpdateButton left it
+    h.rt.execute(
+        "FakeSpellButtonSubSpellName = { t = 'Rank 2', GetText = function(s) return s.t end,"
+        " SetText = function(s, v) s.t = v end }\n"
+        "FakeSpellButton = { GetName = function() return 'FakeSpellButton' end, GetID = function() return 3 end }\n"
+        "SAVED_LINK, SAVED_BOOKID = GetSpellLink, rawget(_G, 'SpellBook_GetSpellID')\n"
+        "SpellBook_GetSpellID = function(id) return id + 10 end\n"
+        "GetSpellLink = function(slot) return slot == 13 and '|cff71d5ff|Hspell:49896|h[Icy Touch]|h|r' end\n"
+        "SpellBookFrame.bookType = 'spell'")
+    CW.RelabelSpellButton(h.g.FakeSpellButton)
+    h.check(str(h.rt.eval("FakeSpellButtonSubSpellName.t")) == "Rank 6",
+            "the spellbook's rank line is renumbered (%s)" % h.rt.eval("FakeSpellButtonSubSpellName.t"))
+    h.rt.execute("GetSpellLink, SpellBook_GetSpellID = SAVED_LINK, SAVED_BOOKID")
     for level, want in ((5, 958256), (20, 958258), (24, 958258), (54, 958259), (55, 45477), (70, 45477)):
         h.recv(state(0, level=level))
         h.check(CW.ShownSpell(45477) == want, "level %d shows %d (%s)" % (level, want, CW.ShownSpell(45477)))
@@ -1187,8 +1215,11 @@ def test_low_rank_tooltips(h):
     h.clear_sent()
     h.click(w)
     h.check("BUY 45477" in h.sent(), "and buying still names the line by its stock rank 1 (%s)" % h.sent())
-    # leave no table behind for the flows after this one
+    # a realm with DeathKnight.EarlyLevels off sends an empty table, and
+    # nothing is shown or numbered differently; it also leaves no table behind
     h.recv("LRE|")
+    h.check(CW.ShownSpell(45477) == 45477 and CW.RankText(45477, "Rank 1") == "Rank 1",
+            "with no low ranks, the stock rank and its own text stand")
 
 
 def test_state_packet(h):

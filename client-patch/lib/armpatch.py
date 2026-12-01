@@ -1,13 +1,16 @@
-"""The Hero changes to the arm64 clients: the Mac app and the Switch NRO.
+"""The Hero changes to the arm64 clients: the Mac app, the Switch NRO and the
+Android game library.
 
-wowdecomp's Mac build (World of Warcraft.app) and Switch build (WoW.nro) are
-arm64 programs, and a realm gives every player the same file, as every Windows
-player has the same Wow.exe. lib/exepatch.py makes the Hero changes to Wow.exe
-12340; this makes them to an arm64 build. The offsets and bytes for each build
-live in arm64_patch.json, written by gen_arm64_patch.py from the build itself,
-keyed by the build's own id (a Mach-O UUID, an NRO build id) and grouped by the
-exepatch site each group mirrors (`twin`). A group can hold no parts when the
-build already has the change (the Switch build loads unsigned interface files).
+wowdecomp's Mac build (World of Warcraft.app), Switch build (WoW.nro) and
+Android build (libwow.so in the APK) are arm64 programs, and a realm gives every
+player the same file, as every Windows player has the same Wow.exe.
+lib/exepatch.py makes the Hero changes to Wow.exe 12340; this makes them to an
+arm64 build. The offsets and bytes for each build live in arm64_patch.json,
+written by gen_arm64_patch.py from the build itself, keyed by the build's own id
+(a Mach-O UUID, an NRO's or library's build id) and grouped by the exepatch site
+each group mirrors (`twin`). A group can hold no parts when the build already
+has the change (the Switch and Android builds load unsigned interface files).
+An Android library's offsets are into the file as lib/android.py grows it.
 
 The rules are exepatch's. A build is patched only when every part of every
 group holds its stock bytes, and is read as patched only when every part holds
@@ -25,7 +28,7 @@ import json
 import os
 import shutil
 
-from . import macho, nro
+from . import android, macho, nro
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = os.path.join(HERE, "arm64_patch.json")
@@ -95,9 +98,12 @@ def app_executable(app):
 
 
 def build_key(data):
-    """The id a build is looked up by: a Mach-O UUID or an NRO build id."""
+    """The id a build is looked up by: a Mach-O UUID, or an NRO's or Android
+    library's build id."""
     if nro.is_nro(data):
         return nro.Nro(data).build_id
+    if android.is_library(data):
+        return android.build_id(data)
     try:
         return macho.MachO(data).uuid
     except macho.MachOError:
@@ -108,6 +114,19 @@ def _parts(build):
     for group in build["groups"]:
         for off, stock, patched in group["parts"]:
             yield off, bytes.fromhex(stock), bytes.fromhex(patched)
+
+
+def _layout(data, build):
+    """The bytes a build's offsets are into. An Android library's are into
+    the file as lib/android.py grows it (cave room after the code): a stock
+    library, `grow` bytes short of the entry's size, is grown first."""
+    grow = build.get("grow")
+    if grow and len(data) + grow == build.get("size"):
+        try:
+            return android.grow(data)[0]
+        except android.AndroidError:
+            return data
+    return data
 
 
 def _state(data, build):
@@ -128,15 +147,22 @@ def identify(data, manifest=None):
     key = build_key(data)
     for build in builds:
         if key and build["key"] == key:
-            state = _state(data, build)
+            state = _state(_layout(data, build), build)
             return (build, state) if state != "absent" else (None, None)
     return None, None
 
 
-def inspect(path):
-    """(state, key, label) for a program file."""
+def read_program(path):
+    """A program's bytes: the file's own, or for an Android APK, its libwow.so."""
+    if android.is_game_apk(path):
+        return android.read_library(path)
     with open(path, "rb") as handle:
-        data = handle.read()
+        return handle.read()
+
+
+def inspect(path):
+    """(state, key, label) for a program file (an Android APK: its library)."""
+    data = read_program(path)
     build, state = identify(data)
     if not build:
         return UNKNOWN, build_key(data), None
@@ -150,7 +176,8 @@ def patched_bytes(data, patched=True, manifest=None):
     if not build:
         raise RuntimeError("this program is not a build the Hero patch knows (build %s). "
                            "Nothing was written." % (build_key(data) or "unreadable"))
-    out = bytearray(data)
+    # an Android library comes back grown, patched or not
+    out = bytearray(_layout(data, build))
     for off, stock, new in _parts(build):
         value = new if patched else stock
         out[off:off + len(value)] = value

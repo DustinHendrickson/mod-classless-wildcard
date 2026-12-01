@@ -36,8 +36,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from lib import (blp, charcreate, clientfs, dbc, dkfaces, elemental, exepatch, framexml,  # noqa: E402
-                 forged, gluestrings, armpatch, lowranks, macapp, mpq, outfit)
+from lib import (androidapp, blp, charcreate, clientfs, dbc, dkfaces, elemental, exepatch,  # noqa: E402
+                 framexml, forged, gluestrings, armpatch, lowranks, macapp, mpq, outfit)
 
 MANIFEST_NAME = "ClasslessWildcard-install.json"
 ADDON_NAME = "ClasslessWildcard"
@@ -125,6 +125,10 @@ def looks_like_client(path) -> bool:
     if not os.path.isdir(data):
         return False
     if find_wow_exe(path) or find_wow_nro(path) or os.path.isdir(resolve_child(path, macapp.APP_NAME)):
+        return True
+    # the Android client's APK, kept on the PC beside a copy of the game data;
+    # dustins-client's own Windows programs
+    if androidapp.find_apk(path) or find_windows_builds(path):
         return True
     # World of Warcraft.app can live anywhere once it knows the game folder,
     # which it takes to be any folder whose Data holds MPQs (WoW/Source/Mac/main.mm)
@@ -218,7 +222,8 @@ def prompt_for_client():
     if not sys.stdin or not sys.stdin.isatty():
         return None
     print("Could not find your World of Warcraft folder automatically.")
-    print("It is the folder that contains the Data folder (and Wow.exe, World of Warcraft.app or WoW.nro).")
+    print("It is the folder that contains the Data folder (and Wow.exe, World of Warcraft.app, WoW.nro")
+    print("or the Android APK).")
     print()
     try:
         raw = input("Path to your WoW 3.3.5a folder (or blank to cancel): ")
@@ -868,7 +873,114 @@ def patch_nro(args, nro_file, plan, report):
                     "No game files were written. Close the game and run this again." % error)
 
 
-def binary_takes_looks(args, exe, nro_file, switch, use_app, app, mac):
+def find_windows_builds(wow_dir):
+    """dustins-client's own Windows programs beside Data: Wow64.exe and
+    WowClient64.exe (bin/Win, where its build writes them with their maps)."""
+    found = []
+    try:
+        entries = os.listdir(wow_dir)
+    except OSError:
+        return found
+    for name in X64_PROGRAMS:
+        match = next((e for e in entries if e.lower() == name.lower()), None)
+        if match and os.path.isfile(os.path.join(wow_dir, match)):
+            found.append(os.path.join(wow_dir, match))
+    return found
+
+
+X64_PROGRAMS = ("Wow64.exe", "WowClient64.exe")
+
+
+def plan_windows_build(args, program):
+    """What the install does to one of dustins-client's Windows programs,
+    decided before anything is written: (state, label). A build this PC has
+    not worked out (every build, the first time: players make their own) is
+    worked out here from the program and the .map its link wrote."""
+    from lib import pe, x64patch
+    state, _key, label = x64patch.inspect(program)
+    if state != x64patch.UNKNOWN:
+        return state, label
+    if not os.path.isfile(pe.map_path(program)):
+        raise Abort("%s has no %s beside it. The client's build writes it there; build the\n"
+                    "client again (or copy the .map from its bin/Win folder) and run this again.\n"
+                    "Nothing was written." % (os.path.basename(program),
+                                               os.path.basename(pe.map_path(program))))
+    if args.dry_run:
+        return NEW_BUILD, "a new build: its patch is worked out on this PC first"
+    print("%s is a build the installer has not seen. Working out its patch on this PC and"
+          % os.path.basename(program))
+    print("checking it by running the patched code (first time only, a minute or two).")
+    print()
+    ensure_library("capstone", "capstone", "read the new build's code")
+    ensure_library("unicorn", "unicorn", "check the patched code by running it")
+    ensure_library("keystone", "keystone-engine", "put the patched code together")
+    import gen_x64_patch
+    try:
+        _entry, checks = gen_x64_patch.learn(program)
+    except gen_x64_patch.SiteMissing as error:
+        raise Abort("This build moved code the Hero patch relies on (%s), so it cannot be\n"
+                    "patched yet. Ask the realm for an installer update. Nothing was written." % error)
+    except Exception as error:     # an unreadable file, a map from another build, a failed check
+        raise Abort("The patch for %s could not be worked out: %s.\nNothing was written."
+                    % (os.path.basename(program), error))
+    print("Checked: all %d checks passed. Kept on this PC for later installs." % checks)
+    print()
+    state, _key, label = x64patch.inspect(program)
+    return state, label
+
+
+def patch_windows_build(args, program, plan, report):
+    """Patch one of dustins-client's Windows programs, before any game file
+    is written. A running game locks it, which stops the install here."""
+    from lib import x64patch
+    state, label = plan
+    name = os.path.basename(program)
+    if state == x64patch.PATCHED:
+        report.append("  %-16s already has the Hero changes (%s)" % (name, label))
+        return
+    if args.dry_run:
+        report.append("  %-16s would be patched (%s)" % (name, label))
+        return
+    try:
+        report.append("  %-16s %s" % (name, x64patch.patch_file(program)))
+    except (OSError, RuntimeError) as error:
+        raise Abort("%s was not patched: %s.\n"
+                    "No game files were written. Close the game and run this again." % (name, error))
+
+
+def plan_apk(args, apk):
+    """What the install does to the Android APK, decided before anything is
+    written: (state, label). A build the installer has not seen is worked out
+    here, from the library's own symbols."""
+    state, _key, label = androidapp.inspect(apk)
+    if state == armpatch.UNKNOWN:
+        if args.dry_run:
+            return NEW_BUILD, "a new build: its patch is worked out on this PC first"
+        learn_build(apk, name=os.path.basename(apk))
+        state, _key, label = androidapp.inspect(apk)
+    return state, label
+
+
+def patch_apk(args, apk, plan, report):
+    """Write the patched, signed copy of the APK beside it. Runs before any
+    game file is written; the APK itself is never changed."""
+    state, label = plan
+    name = os.path.basename(androidapp.patched_path(apk))
+    if state == armpatch.PATCHED:
+        # an APK whose library is patched already: it was the copy, renamed
+        report.append("  Android APK      already has the Hero changes (%s)" % label)
+        return
+    if args.dry_run:
+        report.append("  Android APK      would be patched and signed as %s (%s)" % (name, label))
+        return
+    ensure_library("cryptography", "cryptography", "sign the patched Android APK")
+    try:
+        report.append("  Android APK      %s" % androidapp.patch(apk))
+    except androidapp.ApkError as error:
+        raise Abort("The Android APK was not patched: %s.\nNo game files were written." % error)
+
+
+def binary_takes_looks(args, exe, nro_file, switch, use_app, app, mac, apk=None, android=None, windows=None):
     """Will the program the player runs have the eye glow and Face arrow fixes
     the Death Knight looks in CharSections.dbc rely on?
 
@@ -881,7 +993,11 @@ def binary_takes_looks(args, exe, nro_file, switch, use_app, app, mac):
     if use_app:
         return bool(mac) or bool(app and macapp.is_wowdecomp(app)
                                  and macapp.inspect(app)[0] == armpatch.PATCHED)
-    return bool(exe) and exepatch.looks_supported(exe, will_patch=args.exe)
+    if exe:
+        return exepatch.looks_supported(exe, will_patch=args.exe)
+    # dustins-client's own Windows programs, or a folder kept for the Android
+    # client alone: their patches carry both, applied whole or not at all
+    return bool(windows) or (bool(apk) and bool(android))
 
 
 def patch_app(args, app, plan, report):
@@ -936,6 +1052,14 @@ def do_install(args, wow_dir):
     use_app, app = (False, None) if nro_file else uses_app(wow_dir)
     mac = plan_app(args, wow_dir, app) if use_app and args.exe else None
     switch = plan_nro(args, nro_file) if nro_file and args.exe else None
+    # the Android client's APK, when the player keeps it here: a patched copy
+    # is written beside it, and the phone takes the same game files
+    apk = androidapp.find_apk(wow_dir)
+    android_plan = plan_apk(args, apk) if apk and args.exe else None
+    apk_name = os.path.basename(androidapp.patched_path(apk)) if apk else None
+    # dustins-client's own Windows programs (Wow64.exe, WowClient64.exe)
+    windows = [(program, plan_windows_build(args, program)) for program in find_windows_builds(wow_dir)] \
+        if args.exe else []
 
     def yn(on):
         return "yes" if on else "no"
@@ -955,8 +1079,15 @@ def do_install(args, wow_dir):
         print("Patch the Mac app : %s" % (
             "no" if not mac else "already patched" if mac[0] == armpatch.PATCHED
             else "yes (%s)" % mac[1]))
-    else:
+    elif exe or not (apk or find_windows_builds(wow_dir)):
         print("Patch Wow.exe     : %s" % yn(args.exe))
+    for program, (state, label) in windows:
+        print("Patch %-12s: %s" % (os.path.basename(program).replace(".exe", ""),
+                                   "already patched" if state == armpatch.PATCHED else "yes (%s)" % label))
+    if apk:
+        print("Patch Android APK : %s" % (
+            "no" if not android_plan else "already patched" if android_plan[0] == armpatch.PATCHED
+            else "yes, as %s (%s)" % (apk_name, android_plan[1])))
     print("Addon             : %s" % yn(args.addon))
     if previous:
         print("Note              : replacing a previous install (same letter)")
@@ -974,7 +1105,11 @@ def do_install(args, wow_dir):
         print("  Wow.exe is on Windows, kept first as WoW.nro.classless-bak, which")
         print("  comes back with --uninstall. CLOSE THE GAME before running this.")
         print()
-    elif args.exe and not use_app and not nro_file:
+    if android_plan and android_plan[0] != armpatch.PATCHED:
+        print("  The Android APK gets the same changes in a copy, %s, signed with" % apk_name)
+        print("  a key this PC makes once and keeps. The APK itself is left as it is.")
+        print()
+    if exe and args.exe and not use_app and not nro_file and not (mac or switch):
         print("  This installs the full Hero client. The creation-screen text edits")
         print("  a signed interface file, so Wow.exe is patched (the well-known")
         print("  \"allow custom interface\" patch) to accept it, backed up first to")
@@ -998,6 +1133,10 @@ def do_install(args, wow_dir):
         patch_app(args, app, mac, report)
     if switch:
         patch_nro(args, nro_file, switch, report)
+    if android_plan:
+        patch_apk(args, apk, android_plan, report)
+    for program, plan in windows:
+        patch_windows_build(args, program, plan, report)
 
     # read sources as if OUR OWN previous archives were not there, so a
     # reinstall always builds from the pristine client files, never its output
@@ -1005,7 +1144,7 @@ def do_install(args, wow_dir):
         return {"patch-%s.MPQ" % suffix, "patch-%s-%s.MPQ" % (locale, suffix)}
 
     # base patch: built once, from the highest-priority locale's chain
-    looks = binary_takes_looks(args, exe, nro_file, switch, use_app, app, mac)
+    looks = binary_takes_looks(args, exe, nro_file, switch, use_app, app, mac, apk, android_plan, windows)
     with clientfs.ClientFiles(data_dir, locales[0],
                               exclude=own_archives(locales[0])) as files:
         dbc_payload = build_data_patch(files, args.name, report, theme=args.glue,
@@ -1098,7 +1237,7 @@ def do_install(args, wow_dir):
     # the archives already written, so a lock is reported, not fatal.
     exe_patched = False
     exe_locked = False
-    if args.exe and not use_app and not nro_file:
+    if args.exe and not use_app and not nro_file and (exe or not (windows or apk)):
         if not exe:
             report.append("  Wow.exe          SKIPPED, not found")
         elif args.dry_run:
@@ -1151,6 +1290,10 @@ def do_install(args, wow_dir):
         # the Mac app, for --uninstall
         "app": app if mac else (previous or {}).get("app"),
         "nro": nro_file if switch else (previous or {}).get("nro"),
+        # the Android APK whose patched copy this wrote, for --uninstall
+        "apk": apk if android_plan else (previous or {}).get("apk"),
+        # dustins-client's Windows programs this patched, for --uninstall
+        "windows": [p for p, _plan in windows] or (previous or {}).get("windows"),
     }, args.dry_run)
 
     print("\n".join(report))
@@ -1181,6 +1324,18 @@ def do_install(args, wow_dir):
     if args.glue and not exe_locked:
         print("The creation screen now shows the Hero pitch. If it instead says")
         print("the interface is corrupt, re-run with --uninstall to revert.")
+    if android_plan:
+        print()
+        print("For the Android client, on the phone:")
+        print("  1. The first time only: uninstall World of Warcraft. Its WoW335 folder stays.")
+        print("     Android won't install the patched app over one signed with another key;")
+        print("     later patched copies from this PC install over it.")
+        print("  2. Install %s (copy it to the phone and open it, or run" % apk_name)
+        print("     adb install -r \"%s\")." % androidapp.patched_path(apk))
+        print("  3. Copy these from this folder into WoW335, at the same places:")
+        for rel in written + ([addon_rel] if addon_rel else []):
+            print("       %s" % rel)
+        print("  4. Delete the Cache folder in WoW335, if there is one.")
     print("To undo everything:  %s --uninstall \"%s\""
           % ("./install.sh" if sys.platform == "darwin" else "python install.py", wow_dir))
     return 0
@@ -1326,6 +1481,35 @@ def do_uninstall(args, wow_dir):
             except (OSError, RuntimeError) as error:
                 locked.append("WoW.nro")
                 report.append("  WoW.nro          NOT restored: %s" % error)
+
+    # The Android client: the patched copy goes; the realm's own APK was never
+    # changed, and goes back on the phone by hand.
+    apk = (manifest or {}).get("apk") or androidapp.find_apk(wow_dir)
+    if apk and os.path.isfile(androidapp.patched_path(apk)):
+        if args.dry_run:
+            report.append("  Android APK      would remove %s"
+                          % os.path.basename(androidapp.patched_path(apk)))
+        else:
+            try:
+                report.append("  Android APK      %s" % androidapp.remove_patched(apk))
+            except OSError as error:
+                locked.append(os.path.basename(androidapp.patched_path(apk)))
+                report.append("  Android APK      NOT removed: %s" % error)
+
+    # dustins-client's own Windows programs: back from their .classless-bak.
+    from lib import x64patch
+    for program in (manifest or {}).get("windows") or find_windows_builds(wow_dir):
+        if not os.path.isfile(program) or not x64patch.has_file_changes(program):
+            continue
+        name = os.path.basename(program)
+        if args.dry_run:
+            report.append("  %-16s would restore the original" % name)
+            continue
+        try:
+            report.append("  %-16s %s" % (name, x64patch.restore_file(program)))
+        except (OSError, RuntimeError) as error:
+            locked.append(name)
+            report.append("  %-16s NOT restored: %s" % (name, error))
 
     # The creation text patches Wow.exe, so always offer to restore it.
     # restore() is a no-op ("was not patched; left alone") when an install

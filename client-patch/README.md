@@ -124,6 +124,8 @@ client fills it in again as you play.
   `Data`. See [macOS](#macos) below.
 - For a **Switch**: the realm's Switch client, `WoW.nro` and `Wow.elf`, in `/switch/wow` on the
   SD card beside `Data`, and a PC to put the card in. See [Nintendo Switch](#nintendo-switch) below.
+- For **Android**: the realm's Android client, the `.apk` file, in your PC's WoW folder beside
+  `Data`, and a way to copy files to the phone. See [Android](#android) below.
 
 Nothing else. No compiler, no StormLib, no MPQ editor, no extra downloads.
 
@@ -150,6 +152,22 @@ takes priority over the file.
 The installer shows what it is about to do and confirms once before touching
 anything. **Close World of Warcraft first**, because the install patches
 `Wow.exe`, which the running game locks.
+
+### Windows, with the client built from source
+
+If you play on the client you build yourself from
+[dustins-client](https://github.com/DustinHendrickson/dustins-client) (`Wow64.exe` or
+`WowClient64.exe` in its `bin/Win` folder, with `Data` copied in beside them), point the
+installer at that folder: `install.bat "C:\path\to\dustins-client\bin\Win"`.
+
+Every build is different, so the first install onto each one works its changes out on
+your PC from the program and the `.map` file the build writes beside it (`Wow64.map`,
+`WowClient64.map`), and checks them by running the patched code. It downloads three Python
+libraries for that (`capstone`, `unicorn` and `keystone-engine`), the way it downloads
+Pillow, and takes a minute or two longer, once per build. Both programs are patched when
+both are there; each one you had is kept as `<name>.classless-bak` and comes back with
+`--uninstall`. Rebuilding the client replaces the programs, so run the installer again
+after each build. The 32-bit `Wow32.exe` is not patched.
 
 ### macOS
 
@@ -194,6 +212,34 @@ reads `Wow.elf` to work out where the changes go in that build, and checks them 
 the patched code before it writes anything. It downloads two Python libraries for that
 (`capstone` and `unicorn`), the way it downloads Pillow. The same happens once for a new
 build of the Mac app.
+
+### Android
+
+The Android client is the realm's APK (for example `WoW-3.3.5a-Android-arm64.apk`). The
+installer runs on a PC, on a WoW folder there: put the APK in your PC's WoW folder, next to
+`Data` (the folder you copied `Data` to the phone from), and run the installer on it as on
+Windows (`install.bat`, or `./install.sh` on a Mac or Linux PC).
+
+The APK itself is not changed. The installer writes a patched copy beside it, named
+`...-classless.apk`, signed with a key it makes once and keeps as
+`client-patch/android-signing-key.pem`. Keep that file: later installs sign with it, so a
+newer patched copy installs over the last one. It needs one more Python library for the
+signing (`cryptography`), downloaded the way Pillow is; the first install onto a new build
+of the APK works out its changes the way a new Switch build does (no extra file needed).
+
+Then, on the phone:
+
+1. **The first time only**, uninstall World of Warcraft. The `WoW335` folder with your game
+   data stays. Android won't install an app over one signed with another key.
+2. Install the `-classless.apk` (copy it to the phone and open it, or
+   `adb install -r <file>`).
+3. Copy the files the installer lists at the end from the PC's WoW folder into `WoW335`, at
+   the same places: the two patch archives in `Data` (and `Data/<your locale>`) and the
+   `Interface/AddOns/ClasslessWildcard` folder.
+4. Delete `WoW335/Cache`, if there is one.
+
+`--uninstall` removes the patched copy and the files from the PC's folder. On the phone,
+uninstall the app, install the realm's own APK again, and delete those files from `WoW335`.
 
 ### Linux
 ### Any system, explicitly
@@ -358,9 +404,17 @@ is unaffected.
 Copy the `Wow.elf` that came with your `WoW.nro` into `/switch/wow` beside it, and run
 the installer again. A `Wow.elf` from another build does not work. Nothing was changed.
 
-**Mac or Switch: "moved code the Hero patch relies on".**
+**Windows (built from source): "has no Wow64.map beside it".**
+The client's build writes the `.map` next to the program in `bin/Win`. If you copied the
+program somewhere else, copy its `.map` with it; if it is gone, build the client again.
+
+**Mac, Switch, Android or Windows built from source: "moved code the Hero patch relies on".**
 This build of the client cannot be patched until the installer is updated for it. Run
 the updater later, or ask on the realm's Discord. Nothing was changed.
+
+**Android: "App not installed" or "conflicts with an existing package".**
+The phone still has the app signed with the realm's key. Uninstall World of Warcraft
+first (your `WoW335` folder stays), then install the `-classless.apk`.
 
 **Mac: macOS says the game "cannot be opened" after installing.**
 The patch signs the app again, and macOS can ask you to allow it once more, as it
