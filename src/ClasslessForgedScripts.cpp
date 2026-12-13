@@ -49,6 +49,7 @@
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "SpellDefines.h"
+#include "SpellHistory.h"
 
 #include <algorithm>
 #include <mutex>
@@ -933,9 +934,9 @@ class spell_cw_makeshift_strike : public SpellScript
             return;
 
         // Every rank, because only the one they hold is ever on cooldown and
-        // ModifySpellCooldown returns silently for the rest.
+        // ModifyCooldown returns silently for the rest.
         for (uint32 rank : line->ranks)
-            caster->ModifySpellCooldown(rank, -ms);
+            caster->GetSpellHistory()->ModifyCooldown(rank, -ms);
     }
 
     void Register() override
@@ -994,7 +995,7 @@ class spell_cw_ward_off : public AuraScript
         if (pct <= 0 || cooldown <= 0)
             return;
 
-        owner->ModifySpellCooldown(GetId(), -CalculatePct(cooldown, pct));
+        owner->GetSpellHistory()->ModifyCooldown(GetId(), -CalculatePct(cooldown, pct));
     }
 
     void Register() override
@@ -1573,13 +1574,13 @@ class spell_cw_last_breath : public AuraScript
         if (!player || dmgInfo.GetDamage() < player->GetHealth())
             return;
         uint32 const buff = GetId() + REWARD_COMPANION_OFFSET;
-        if (!sSpellMgr->GetSpellInfo(buff) || player->HasSpellCooldown(buff))
+        if (!sSpellMgr->GetSpellInfo(buff) || player->GetSpellHistory()->HasCooldown(buff))
             return;
         absorbAmount = dmgInfo.GetDamage() - player->GetHealth() + 1;
         player->CastSpell(player, buff, true);
         // slot 2 is the cooldown, in seconds
-        player->AddSpellCooldown(buff, 0, uint32(std::max<int32>(0, GetSpellInfo()->Effects[EFFECT_1].CalcValue(player)))
-                                          * IN_MILLISECONDS);
+        player->GetSpellHistory()->AddCooldown(buff, 0,
+            Seconds(std::max<int32>(0, GetSpellInfo()->Effects[EFFECT_1].CalcValue(player))));
         ChatHandler(player->GetSession()).SendSysMessage("|cffff8800Last Breath|r: you refuse to fall.");
     }
 
@@ -1863,7 +1864,7 @@ class spell_cw_loaded_die : public SpellScript
         player->m_Events.AddEventAtOffset([player, spellId]()
         {
             if (player->IsInWorld())
-                player->RemoveSpellCooldown(spellId, true);
+                player->GetSpellHistory()->ResetCooldown(spellId, true);
         }, 1ms);
     }
 

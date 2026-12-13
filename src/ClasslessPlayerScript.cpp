@@ -35,6 +35,7 @@
 #include "ScriptMgr.h"
 #include "SpellAuraEffects.h"
 #include "SpellDefines.h"   // SPELLVALUE_BASE_POINT0
+#include "SpellHistory.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
 #include "StringFormat.h"
@@ -326,7 +327,7 @@ public:
         player->m_Events.AddEventAtOffset([player, spellId, category, family]()
         {
             PacketCooldowns cooldowns;
-            if (uint32 const left = player->GetSpellCooldownDelay(spellId))
+            if (uint32 const left = player->GetSpellHistory()->GetRemainingCooldown(spellId))
                 cooldowns[spellId] = left;
             if (category)
             {
@@ -339,7 +340,7 @@ public:
                         SpellInfo const* other = sSpellMgr->GetSpellInfo(otherId);
                         if (!other || other->SpellFamilyName != family)
                             continue;
-                        if (uint32 const left = player->GetSpellCooldownDelay(otherId))
+                        if (uint32 const left = player->GetSpellHistory()->GetRemainingCooldown(otherId))
                             cooldowns[otherId] = left;
                     }
             }
